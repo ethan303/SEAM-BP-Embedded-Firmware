@@ -1,0 +1,13 @@
+#include <Arduino.h>
+
+
+void setup(){
+    Serial.begin(9600);
+    
+    Serial.println("Test");
+}
+
+void loop(){
+    Serial.println("Hello");
+    delay(1000);
+}
