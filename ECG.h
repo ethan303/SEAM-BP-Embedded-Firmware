@@ -70,7 +70,8 @@ float windowBuffer[WINDOW_SIZE]; // Circular buffer for the sliding window
 uint16_t windowIndex = 0; // Current index in the circular buffer
 bool windowSend = false; // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE]; // Output window around detected peak
-
+void capturePeakWindow();
+void getPeakWindow(float* buffer); // Copy the peak window to provided buffer
 
 // ---------- R-peak detection ----------
 enum ProcStateECG { INIT_ECG, 
@@ -79,9 +80,9 @@ enum ProcStateECG { INIT_ECG,
 
     int32_t candidatePulseWidth;
     float currentMaxDiff;       // current most negative derivative
-    unit32_t indMaxDiff;        // index of current most negative derivative
-    unit32_t lastindMaxDiff;    // index of last most negative derivative
-    unit16_t RRinterval;       // latest RR interval in ms
+    uint32_t indMaxDiff;        // index of current most negative derivative
+    uint32_t lastindMaxDiff;    // index of last most negative derivative
+    uint16_t RRinterval;       // latest RR interval in ms
     bool heartbeat;
     const float ECG_DER_THRESHOLD = -900;
 }
