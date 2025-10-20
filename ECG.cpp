@@ -1,9 +1,15 @@
 #include "ECG.h"
+#include <Arduino.h>
+#include <HardwareSerial.h>
 
 ECG::ECG(uint8_t drdyPin) : _drdyPin(drdyPin) {}
 
 void ECG::begin() {
     // initializion code for ECG module
+    
+    // DEBUGGING ----------------------------------
+    Serial.println("ECG module initialized.");
+    // --------------------------------------------
 }
 
 
@@ -17,6 +23,13 @@ void ECG::update() {
 void ECG::readSample() {
     // read sample lol
     numSamp++;
+
+    // DEBUGGING (every 50 samples) --------------
+    if (numSamp % 50 == 0) {
+        Serial.print("[DEBUG] Sample #: ");
+        Serial.println(numSamp);
+    }
+    //  ------------------------------------------
 }
 
 void ECG::baselineUpdate() {
@@ -49,6 +62,16 @@ void ECG::firFilter() {
 
     windowBuffer[windowIndex] = filteredSample[0];
     windowIndex = (windowIndex + 1) % WINDOW_SIZE;
+
+
+    // DEBUGGING (every 10 samples) ---------------
+    if (numSamp % 10 == 0) {
+        Serial.print("[DEBUG] Filtered Sample: ");
+        Serial.println(filteredSample[0]);
+        Serial.print("[DEBUG] Window Index: ");
+        Serial.println(windowIndex);
+    }
+    // --------------------------------------------
 }
 
 
@@ -91,7 +114,15 @@ void ECG::detectRPeak() {
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
 
+                    // DEBUGGING: PEAK FOUND -----------------------
+                    Serial.println("----[DEBUG] R-Peak detected!!!----");
+                    Serial.print(" Sample #: "); Serial.print(numSamp);
+                    Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
+                    Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
+                    Serial.println("-----------------------------");
+                    // --------------------------------------------
                     capturePeakWindow();
+
                 }
                 procState = SEARCH_PEAK_ECG;
             }
@@ -102,9 +133,18 @@ void ECG::detectRPeak() {
 void ECG::capturePeakWindow() {
     if (windowSend) return;  // prevent overlap
 
+    // DEBUGGING ----------------------------------
+    Serial.println("[DEBUG] Capturing 250-sample window...");
+    // --------------------------------------------
+
     // Get index of the last valid sample (the current sample at peak)
     int32_t peakIndex = (int32_t)(windowIndex - 1);
     if (peakIndex < 0) peakIndex += WINDOW_SIZE;
+    
+    // DEBUGGING ----------------------------------
+    Serial.print("[DEBUG] Peak Index in Circular Buffer: ");
+    Serial.println(peakIndex);
+    // --------------------------------------------
 
     // Fill the window around the detected peak
     for (uint16_t i = 0; i < WINDOW_SIZE; i++) {
@@ -117,6 +157,13 @@ void ECG::capturePeakWindow() {
 
         peakWindow[i] = windowBuffer[idx];
     }
+
+    // DEBUGGING ----------------------------------
+    Serial.print("[DEBUG] Center sample (index ");
+    Serial.print(PRE_PEAK);
+    Serial.print("): ");
+    Serial.println(peakWindow[PRE_PEAK], 4);
+    // --------------------------------------------
 
     windowSend = true;
 }

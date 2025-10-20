@@ -18,6 +18,8 @@ public:
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
+    bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
+    void capturePeakWindow();
 
 private:
     void readSample();
@@ -70,8 +72,7 @@ float windowBuffer[WINDOW_SIZE]; // Circular buffer for the sliding window
 uint16_t windowIndex = 0; // Current index in the circular buffer
 bool windowSend = false; // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE]; // Output window around detected peak
-void capturePeakWindow();
-void getPeakWindow(float* buffer); // Copy the peak window to provided buffer
+
 
 // ---------- R-peak detection ----------
 enum ProcStateECG { INIT_ECG, 
@@ -85,5 +86,5 @@ enum ProcStateECG { INIT_ECG,
     uint16_t RRinterval;       // latest RR interval in ms
     bool heartbeat;
     const float ECG_DER_THRESHOLD = -900;
-}
+};
 #endif
