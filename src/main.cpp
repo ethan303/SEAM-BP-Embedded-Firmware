@@ -14,8 +14,8 @@
 #define FILT_MAX 28 // Let's say 28 coefficients for now
 
 // WiFi Credentials:
-#define ssid "SSID"
-#define password "PASSWORD"
+#define ssid "Student5"
+#define password "Go Chargers!"
 const char* ntpServer = "pool.ntp.org";
 ads1293 ecg(DRDY_PIN, CSB_PIN);
 bool led_state = false;
@@ -43,9 +43,11 @@ struct ecg_features ecg_params;
 uint32_t start_time;
 uint32_t total_time;
 uint8_t delay_ecg;
+bool show_time = false;
 
 // Buffer declarations
-volatile uint32_t ecgBuf[FILT_MAX];
+volatile uint16_t ecg_i = 0;
+volatile uint32_t ecg_buf[FILT_MAX];
 
 void wifi_init();
 void time_sync();
@@ -91,27 +93,45 @@ void setup() {
 void loop() {
   // put your main code here, to run repeatedly:
   
+	if(show_time){
+		show_time = false;
+		Serial.printf("Current time: %d:%02d:%02d:%04d\n", current_time.hour, current_time.min, current_time.sec, current_time.ms);
+	}
 
-//   if (digitalRead(DRDY_PIN) == LOW)
-// 	{
-// 		auto samples = ecg.getECGData();
-// 		if (samples.ok)
-// 		{
-// 			Serial.print(">ch1:");
-// 			Serial.println(samples.ch1);
-// 		} else {
-// 			Serial.println("Bad samples");
-// 		}
-// 	}
-// 	delay(10);
+	Serial.printf("Current sample: %d\n", ecg_buf[ecg_i]);
+
+	// Here we filter
+	
+	
 }
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
 	digitalWrite(TEST_LED, led_state); // Just blink for now to test timer ISR execution timing
 	led_state = !led_state;
+	if(current_time.ms >= 1000){
+		current_time.ms = current_time.ms % 1000;
+		current_time.sec++;
+		show_time = true;
+		if(current_time.sec >= 60){
+			current_time.sec = current_time.sec % 60;
+			current_time.min++;
+			if(current_time.min >= 60){
+				current_time.min = current_time.min % 60;
+				current_time.hour++; // Plan to sync every hour or so, so this is fine
+			}
+
+		}
+	}
+	current_time.ms += 100;
 }
 
 void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 2kHz
+	auto samples = ecg.getECGData();
+	if(samples.ok){
+		ecg_buf[ecg_i] = samples.ch1; // Get from channel 1
+		ecg_i++;
+		ecg_i = ecg_i % FILT_MAX; // Circular buffer
+	}
 	delay_ecg++;
 	if(delay_ecg % 100 == 0){
 		digitalWrite(LED_BUILTIN, led_state2);
@@ -149,7 +169,7 @@ void ecg_init(){
 void time_sync(){
 	// Synchronize time
 	Serial.print("Getting local time from server...");
-	configTime((-5*3600), 3600, ntpServer);
+	configTime((-5*3600), 0, ntpServer);
 	struct tm time_info;
 	// 10 retries to get local time from server
 	for(int i=0; i<10; i++){
@@ -165,7 +185,7 @@ void time_sync(){
 			Serial.print(".");
 		}
 	}
-	Serial.print("Error: Failed to sync time");
+	Serial.printf("Error: Failed to sync time\n");
 }
 
 void process_ecg(){
