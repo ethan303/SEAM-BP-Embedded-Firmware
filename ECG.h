@@ -26,7 +26,7 @@ private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
     void detectRPeak(); // detect R-peaks in the filtered signal
-
+    
     
 // ---------- Pins ----------
     uint8_t _drdyPin; // Data Ready pin
@@ -72,7 +72,7 @@ float windowBuffer[WINDOW_SIZE]; // Circular buffer for the sliding window
 uint16_t windowIndex = 0; // Current index in the circular buffer
 bool windowSend = false; // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE]; // Output window around detected peak
-
+volatile bool capturingWindow = false; // Flag to pause writes during window capture
 
 // ---------- R-peak detection ----------
 enum ProcStateECG { INIT_ECG, 

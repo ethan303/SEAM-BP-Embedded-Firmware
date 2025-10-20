@@ -12,7 +12,6 @@ void ECG::begin() {
     // --------------------------------------------
 }
 
-
 void ECG::update() {
     readSample();
     baselineUpdate();
@@ -60,9 +59,10 @@ void ECG::firFilter() {
     }
     filteredSample[0] = sum;
 
+    if (!capturingWindow) {
     windowBuffer[windowIndex] = filteredSample[0];
     windowIndex = (windowIndex + 1) % WINDOW_SIZE;
-
+    }
 
     // DEBUGGING (every 10 samples) ---------------
     if (numSamp % 10 == 0) {
@@ -133,6 +133,8 @@ void ECG::detectRPeak() {
 void ECG::capturePeakWindow() {
     if (windowSend) return;  // prevent overlap
 
+     capturingWindow = true;    // pause new writes during copy
+
     // DEBUGGING ----------------------------------
     Serial.println("[DEBUG] Capturing 250-sample window...");
     // --------------------------------------------
@@ -165,6 +167,7 @@ void ECG::capturePeakWindow() {
     Serial.println(peakWindow[PRE_PEAK], 4);
     // --------------------------------------------
 
+    capturingWindow = false;    // resume writes
     windowSend = true;
 }
 
