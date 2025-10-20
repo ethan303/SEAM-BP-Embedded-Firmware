@@ -3,7 +3,7 @@
 #include "WiFi.h"
 #include "time.h"
 //#include "PubSubClient.h"
-
+#include "../lib/ECG.h"	// include library for ECG
 
 #define DRDY_PIN 6
 #define CSB_PIN 5
@@ -11,18 +11,18 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-#define FILT_MAX 28 // Let's say 28 coefficients for now
+//#define FILT_MAX 28 // Let's say 28 coefficients for now
 
 // WiFi Credentials:
 #define ssid "Student5"
 #define password "Go Chargers!"
 const char* ntpServer = "pool.ntp.org";
-ads1293 ecg(DRDY_PIN, CSB_PIN);
+//ads1293 ecg(DRDY_PIN, CSB_PIN);
 bool led_state = false;
 bool led_state2 = false;
 
 enum MAIN_STATE {INIT, READY, RUN};
-enum ECG_STATE {ECG_FIND_BL, ECG_SEARCH_PEAK, ECG_PEAK_CANDIDATE};
+//enum ECG_STATE {ECG_FIND_BL, ECG_SEARCH_PEAK, ECG_PEAK_CANDIDATE};
 enum PPG_STATE {PPG_FIND_BL, PPG_SEARCH_PEAK, PPG_PEAK_CANDIDATE};
 struct timing_t {
 	uint8_t hour = 0;
@@ -46,17 +46,18 @@ uint8_t delay_ecg;
 bool show_time = false;
 
 // Buffer declarations
-volatile uint16_t ecg_i = 0;
-volatile uint32_t ecg_buf[FILT_MAX];
+//volatile uint32_t ecgBuf[FILT_MAX];
 
 void wifi_init();
 void time_sync();
-void ecg_init(); // Main ECG sensor init
+//void ecg_init(); // Main ECG sensor init
 void ppg_init(); // Main PPG sensor init
-void process_ecg();
+//void process_ecg();
 void process_ppg();
 void IRAM_ATTR timingISR();
 void IRAM_ATTR ecgAcquireISR();
+
+ECG myECG;
 
 void setup() {
 	Serial.begin(115200);
@@ -69,10 +70,10 @@ void setup() {
 	digitalWrite(LED_BUILTIN, LOW);
 	timer = timerBegin(0, 80, true);
 
-	wifi_init();
-	if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
-		time_sync();
-	}
+	//wifi_init();
+	//if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
+	//	time_sync();
+	//}
 	
   	// Init ISRs
 	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), &ecgAcquireISR, FALLING); // sensor drives DRDY LOW when sample ready
@@ -84,25 +85,15 @@ void setup() {
 
 	Serial.println("Initiating timing test for sensor init...");
 	start_time = esp_timer_get_time();
-	ecg_init();
+	//ecg_init();
+	myECG.begin(); 
 	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
   
 }
 
 void loop() {
-  // put your main code here, to run repeatedly:
-  
-	if(show_time){
-		show_time = false;
-		Serial.printf("Current time: %d:%02d:%02d:%04d\n", current_time.hour, current_time.min, current_time.sec, current_time.ms);
-	}
-
-	Serial.printf("Current sample: %d\n", ecg_buf[ecg_i]);
-
-	// Here we filter
-	
-	
+  myECG.update();
 }
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
@@ -126,12 +117,13 @@ void IRAM_ATTR timingISR(){ // ISR for handling timing
 }
 
 void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 2kHz
-	auto samples = ecg.getECGData();
-	if(samples.ok){
-		ecg_buf[ecg_i] = samples.ch1; // Get from channel 1
-		ecg_i++;
-		ecg_i = ecg_i % FILT_MAX; // Circular buffer
-	}
+	 	
+		auto samples = myECG.ecg.getECGData();
+		if (samples.ok)
+ 		{
+ 			myECG.rawSample = samples.ch1;
+ 		}
+
 	delay_ecg++;
 	if(delay_ecg % 100 == 0){
 		digitalWrite(LED_BUILTIN, led_state2);
@@ -146,25 +138,6 @@ void wifi_init(){
 	Serial.print("Connected!\n");
 }
 
-void ecg_init(){
-	ecg.begin(SCK_PIN, MISO_PIN, MOSI_PIN);
-  	ecg.configureChannel1(FlexCh1Mode::Default);
-	ecg.configureChannel2(FlexCh2Mode::Default);
-	ecg.enableCommonModeDetection(CMDetMode::Enabled);
-	ecg.configureRLD(RLDMode::Default);
-	ecg.configureOscillator(OscMode::Default);
-
-	ecg.configureAFEShutdown(AFEShutdownMode::AFE_On);
-	ecg.setSamplingRate(ADS1293::SamplingRate::SPS_100);
-
-	ecg.setChannelGain(1, ADS1293::PgaGain::G8);
-	ecg.setChannelGain(2, ADS1293::PgaGain::G8);
-	ecg.setChannelGain(3, ADS1293::PgaGain::G8);
-
-	ecg.configureDRDYSource(DRDYSource::Default);
-	ecg.configureChannelConfig(ChannelConfig::Default3Lead);
-	ecg.applyGlobalConfig(GlobalConfig::Start);
-}
 
 void time_sync(){
 	// Synchronize time
@@ -189,4 +162,6 @@ void time_sync(){
 }
 
 void process_ecg(){
+
+
 }
