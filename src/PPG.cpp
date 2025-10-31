@@ -4,7 +4,7 @@
 
 
 
-PPG::PPG() : {
+PPG::PPG() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
 
@@ -25,23 +25,34 @@ void PPG::begin() {
 }
 
 void PPG::update() {
-   // readSample();
-    numSamp++;
-    baselineUpdate();
-    firFilter();
-    detectPeak();
+    auto numNewSamples = checkSamples();
+    while(!empty()){
+        readSample();
+        //baselineUpdate();
+        firFilter();
+        if (raw_sample.tag == MAX86174_TAG_MEAS1_PPG2) {
+            Serial.printf(">M1:%d\n", raw_sample.val);
+        } else if (raw_sample.tag == MAX86174_TAG_MEAS2_PPG1){
+            Serial.printf(">M2:%d\n", raw_sample.val);
+        }
+    }
+    //detectPeak();
 }
 
 void PPG::readSample() {
     // read sample lol
     numSamp++;
 
-    // DEBUGGING (every 50 samples) --------------
-    if (numSamp % 50 == 0) {
-        Serial.print("[DEBUG] Sample #: ");
-        Serial.println(numSamp);
-    }
-    //  ------------------------------------------
+    raw_sample = ppg_sensor->samples.front();
+    ppg_sensor->samples.pop_front(); // Pop front after getting new sample
+}
+
+uint16_t PPG::checkSamples() {
+    return ppg_sensor->check();
+}
+
+bool PPG::empty(){
+    return ppg_sensor->samples.empty();
 }
 
 /*
@@ -61,7 +72,7 @@ void PPG::firFilter() {
     for (int i = numCoefficients - 1; i > 0; i--) {
         history[i] = history[i - 1];
     }
-    history[0] = rawSample - baseline;
+    history[0] = raw_sample.val - baseline;
 
     // shift filtered output
     for (int i = NA - 1; i > 0; i--) {

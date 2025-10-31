@@ -9,29 +9,29 @@
 #define MISO_PIN 37
 #define TEST_LED 11
 
-ECG::ECG() :  ecg(DRDY_PIN, CSB_PIN) {}
+ECG::ECG() {}
 
 
 void ECG::begin() {
     
 
-    ecg.begin(SCK_PIN, MISO_PIN, MOSI_PIN);
-  	ecg.configureChannel1(FlexCh1Mode::Default);
-	ecg.configureChannel2(FlexCh2Mode::Default);
-	ecg.enableCommonModeDetection(CMDetMode::Enabled);
-	ecg.configureRLD(RLDMode::Default);
-	ecg.configureOscillator(OscMode::Default);
+    // ecg.begin(SCK_PIN, MISO_PIN, MOSI_PIN);
+  	// ecg.configureChannel1(FlexCh1Mode::Default);
+	// ecg.configureChannel2(FlexCh2Mode::Default);
+	// ecg.enableCommonModeDetection(CMDetMode::Enabled);
+	// ecg.configureRLD(RLDMode::Default);
+	// ecg.configureOscillator(OscMode::Default);
 
-	ecg.configureAFEShutdown(AFEShutdownMode::AFE_On);
-	ecg.setSamplingRate(ADS1293::SamplingRate::SPS_100);
+	// ecg.configureAFEShutdown(AFEShutdownMode::AFE_On);
+	// ecg.setSamplingRate(ADS1293::SamplingRate::SPS_100);
 
-	ecg.setChannelGain(1, ADS1293::PgaGain::G8);
-	ecg.setChannelGain(2, ADS1293::PgaGain::G8);
-	ecg.setChannelGain(3, ADS1293::PgaGain::G8);
+	// ecg.setChannelGain(1, ADS1293::PgaGain::G8);
+	// ecg.setChannelGain(2, ADS1293::PgaGain::G8);
+	// ecg.setChannelGain(3, ADS1293::PgaGain::G8);
 
-	ecg.configureDRDYSource(DRDYSource::Default);
-	ecg.configureChannelConfig(ChannelConfig::Default3Lead);
-	ecg.applyGlobalConfig(GlobalConfig::Start);
+	// ecg.configureDRDYSource(DRDYSource::Default);
+	// ecg.configureChannelConfig(ChannelConfig::Default3Lead);
+	// ecg.applyGlobalConfig(GlobalConfig::Start);
     
     // DEBUGGING ----------------------------------
     Serial.println("ECG module initialized.");

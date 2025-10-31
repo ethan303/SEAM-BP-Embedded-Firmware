@@ -1,8 +1,9 @@
-#ifndef PPG.H
-#define PPG.H
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
-#include <SPI.h>
+
+
+#ifndef PPG_H
+#define PPG_H
 
 class PPG {
 public:
@@ -16,18 +17,21 @@ public:
     bool peakDetected(); // Flag if a new peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
     void capturePeakWindow();
-    int32_t rawSample; // Latest raw PPG sample
     
-    // initialize PPG sensor object
-    
+    // Driver wrappers
+    uint16_t checkSamples();
+    bool empty();
+    void readSample();
 
 private:
-    void readSample();
+
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
     void detectPeak(); // detect peaks in the filtered signal
-    
+        
 
+// ---------- Driver Object ----------
+    MAX86174* ppg_sensor;
 
     
 // ---------- Pins ----------
@@ -41,7 +45,7 @@ private:
    static const uint16_t NA = 3; 
 
 // ---------- Raw / filtered signals ----------
-  
+  ppg_sample raw_sample;
   float history[28]; // History buffer for FIR filter
   float filteredSample[NA]; // Latest filtered PPG sample
   float filtDerivative[NA]; // Derivative of filtered signal for peak detection

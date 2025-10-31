@@ -3,8 +3,8 @@
 
 #include <Arduino.h>
 //#include <Wire.h>
-#include "MAX30003/MAX30003.h"
-#include <SPI.h>
+//#include "MAX30003/MAX30003.h"
+
 
 //#define DRDY_PIN 6
 //#define CSB_PIN 5
@@ -27,7 +27,7 @@ public:
     void capturePeakWindow();
     int32_t rawSample; // Latest raw ECG sample
     // initialize ECG sensor object
-    ads1293 ecg;
+    //ads1293 ecg;
 
 private:
     void readSample();

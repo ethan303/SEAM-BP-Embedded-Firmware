@@ -1,9 +1,8 @@
 #include <Arduino.h>
-#include "MAX30003.h"
 #include "WiFi.h"
 #include "time.h"
-//#include "PubSubClient.h"
 #include "../lib/ECG.h"	// include library for ECG
+#include "../lib/PPG.h"
 
 #define DRDY_PIN 6
 #define CSB_PIN 5
@@ -11,19 +10,16 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-//#define FILT_MAX 28 // Let's say 28 coefficients for now
+#define FILT_MAX 28 // Let's say 28 coefficients for now
 
 // WiFi Credentials:
 #define ssid "Student5"
 #define password "Go Chargers!"
 const char* ntpServer = "pool.ntp.org";
-//ads1293 ecg(DRDY_PIN, CSB_PIN);
 bool led_state = false;
 bool led_state2 = false;
 
 enum MAIN_STATE {INIT, READY, RUN};
-enum ECG_STATE {ECG_FIND_BL, ECG_SEARCH_PEAK, ECG_PEAK_CANDIDATE};
-enum PPG_STATE {PPG_FIND_BL, PPG_SEARCH_PEAK, PPG_PEAK_CANDIDATE};
 struct timing_t {
 	uint8_t hour = 0;
 	uint8_t min = 0;
@@ -45,20 +41,15 @@ uint32_t start_time;
 uint32_t total_time;
 uint8_t delay_ecg;
 bool show_time = false;
-
-// Buffer declarations
-//volatile uint32_t ecgBuf[FILT_MAX];
+bool check_ppg = false;
 
 void wifi_init();
 void time_sync();
-//void ecg_init(); // Main ECG sensor init
-void ppg_init(); // Main PPG sensor init
-//void process_ecg();
-void process_ppg();
 void IRAM_ATTR timingISR();
 void IRAM_ATTR ecgAcquireISR();
 
 ECG myECG;
+PPG myPPG;
 
 void setup() {
 	Serial.begin(115200);
@@ -88,6 +79,7 @@ void setup() {
 	start_time = esp_timer_get_time();
 	//ecg_init();
 	//myECG.begin(); 
+	myPPG.begin();
 	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
   
@@ -96,9 +88,12 @@ void setup() {
 void loop() {
 
 	// Get samples from PPG fifo
+	if(check_ppg){
+		check_ppg = false;
+		myPPG.update();
+	}
 
-
-  myECG.update();
+	//myECG.update();
 }
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
@@ -118,17 +113,13 @@ void IRAM_ATTR timingISR(){ // ISR for handling timing
 
 		}
 	}
+
+	// Also set check_ppg flag to check ppg fifo
+	check_ppg = true;
 	current_time.ms += 100;
 }
 
 void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 2kHz
-	 	
-		auto samples = myECG.ecg.getECGData();
-		if (samples.ok)
- 		{
- 			myECG.rawSample = samples.ch1;
- 		}
-
 	delay_ecg++;
 	if(delay_ecg % 100 == 0){
 		digitalWrite(LED_BUILTIN, led_state2);
@@ -164,9 +155,4 @@ void time_sync(){
 		}
 	}
 	Serial.printf("Error: Failed to sync time\n");
-}
-
-void process_ecg(){
-
-
 }
