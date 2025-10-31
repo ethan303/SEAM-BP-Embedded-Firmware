@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 //#include <Wire.h>
-#include "protocentral_ads1293.h"
+#include "MAX30003/MAX30003.h"
 #include <SPI.h>
 
 //#define DRDY_PIN 6

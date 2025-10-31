@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include "protocentral_ads1293.h"
+#include "MAX30003.h"
 #include "WiFi.h"
 #include "time.h"
 //#include "PubSubClient.h"
@@ -22,7 +22,7 @@ bool led_state = false;
 bool led_state2 = false;
 
 enum MAIN_STATE {INIT, READY, RUN};
-//enum ECG_STATE {ECG_FIND_BL, ECG_SEARCH_PEAK, ECG_PEAK_CANDIDATE};
+enum ECG_STATE {ECG_FIND_BL, ECG_SEARCH_PEAK, ECG_PEAK_CANDIDATE};
 enum PPG_STATE {PPG_FIND_BL, PPG_SEARCH_PEAK, PPG_PEAK_CANDIDATE};
 struct timing_t {
 	uint8_t hour = 0;
@@ -30,6 +30,7 @@ struct timing_t {
 	uint8_t sec = 0;
 	uint16_t ms = 0;
 };
+
 struct ecg_features {
 	uint16_t rr_int;
 	uint32_t r_peak;
@@ -86,13 +87,17 @@ void setup() {
 	Serial.println("Initiating timing test for sensor init...");
 	start_time = esp_timer_get_time();
 	//ecg_init();
-	myECG.begin(); 
+	//myECG.begin(); 
 	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
   
 }
 
 void loop() {
+
+	// Get samples from PPG fifo
+
+
   myECG.update();
 }
 

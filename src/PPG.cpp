@@ -4,13 +4,21 @@
 
 
 
-PPG::PPG() : {}
+PPG::PPG() : {
+    // Create MAX86174 object
+    ppg_sensor = new MAX86174(5,18);
+
+}
 
 
 void PPG::begin() {
     
 
-    
+    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST)){
+        Serial.println("PPG sensor not found.");
+        delay(500);
+    }
+    ppg_sensor->setup();
     // DEBUGGING ----------------------------------
     Serial.println("PPG module initialized.");
     // --------------------------------------------
@@ -125,7 +133,7 @@ void PPG::detectPeak() {
                     Serial.println("----[DEBUG] R-Peak detected!!!----");
                     Serial.print(" Sample #: "); Serial.print(numSamp);
                     Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
-                    Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
+                    Serial.print("RR Interval (PPG) (ms): "); Serial.println(RRinterval);
                     Serial.println("-----------------------------");
                     // --------------------------------------------
                     capturePeakWindow();

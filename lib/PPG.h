@@ -2,7 +2,7 @@
 #define PPG_H
 
 #include <Arduino.h>
-#include "protocentral_ads1293.h"
+#include "MAX86174A/MAX86174A.h"
 #include <SPI.h>
 
 
@@ -30,8 +30,10 @@ private:
     void detectPeak(); // detect peaks in the filtered signal
     
 
+// ---------- Driver Object ----------
+    MAX86174* ppg_sensor;
 
-    
+
 // ---------- Pins ----------
     uint8_t _drdyPin; // Data Ready pin
 
