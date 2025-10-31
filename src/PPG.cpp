@@ -8,13 +8,22 @@ PPG::PPG() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
 
+    // Init filter buffers to 0
+    for(int i=0; i<28; i++){
+        history[i] = 0;
+    }
+    for(int i=0; i<3; i++){
+        filteredSample[i] = 0;
+        filtDerivative[i] = 0;
+    }
+
 }
 
 
 void PPG::begin() {
     
 
-    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST)){
+    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
         Serial.println("PPG sensor not found.");
         delay(500);
     }
@@ -28,12 +37,14 @@ void PPG::update() {
     auto numNewSamples = checkSamples();
     while(!empty()){
         readSample();
-        //baselineUpdate();
+        baselineUpdate();
         firFilter();
         if (raw_sample.tag == MAX86174_TAG_MEAS1_PPG2) {
-            Serial.printf(">M1:%d\n", raw_sample.val);
+            Serial.printf(">Raw1:%d\n", raw_sample);
+            Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
         } else if (raw_sample.tag == MAX86174_TAG_MEAS2_PPG1){
-            Serial.printf(">M2:%d\n", raw_sample.val);
+            Serial.printf(">Raw2:%d\n", raw_sample);
+            Serial.printf(">Filtered2:%.2f\n", filteredSample[0]);
         }
     }
     //detectPeak();
@@ -55,24 +66,26 @@ bool PPG::empty(){
     return ppg_sensor->samples.empty();
 }
 
-/*
+
 void PPG::baselineUpdate() {
-sumBaseline += float(rawSample);
-baselineCount++;
-if (baselineCount >= baselineWindow) {
-    baseline = sumBaseline / baselineWindow;
-    sumBaseline = 0;
-    baselineCount = 0;
+    sumBaseline += float(raw_sample.val);
+    baselineCount++;
+    if (baselineCount >= baselineWindow) {
+        baseline = sumBaseline / baselineWindow;
+        sumBaseline = 0;
+        baselineCount = 0;
     }
 }
-*/
+
 
 void PPG::firFilter() {
     // shift history buffer
     for (int i = numCoefficients - 1; i > 0; i--) {
         history[i] = history[i - 1];
     }
-    history[0] = raw_sample.val - baseline;
+    
+    history[0] = (float)raw_sample.val - baseline;
+
 
     // shift filtered output
     for (int i = NA - 1; i > 0; i--) {
@@ -84,6 +97,7 @@ void PPG::firFilter() {
         sum += B[i] * history[i];
     }
     filteredSample[0] = sum;
+    
 
     if (!capturingWindow) {
     windowBuffer[windowIndex] = filteredSample[0];

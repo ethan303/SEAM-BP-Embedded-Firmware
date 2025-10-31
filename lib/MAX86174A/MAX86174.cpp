@@ -46,9 +46,9 @@ MAX86174::MAX86174(uint8_t i2cen, uint8_t afesel)
 void MAX86174::setup()
 {
 
-    // writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0);
-    // writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x7f);
-    // writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0xff);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x7f);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0xfe);
     // MAX86174_BM_MEAS_AVER
     delay(10);
     // LED 0 corresponds to LED 1 on the current board

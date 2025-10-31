@@ -4,8 +4,6 @@
 #include "../lib/ECG.h"	// include library for ECG
 #include "../lib/PPG.h"
 
-#define DRDY_PIN 6
-#define CSB_PIN 5
 #define SCK_PIN 36
 #define MOSI_PIN 35
 #define MISO_PIN 37
@@ -57,10 +55,10 @@ void setup() {
 	Serial.println("SEAM-BP device online, initializing peripherals...");
 	pinMode(TEST_LED, OUTPUT);
 	pinMode(LED_BUILTIN, OUTPUT);
-	pinMode(DRDY_PIN, INPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
 	timer = timerBegin(0, 80, true);
+	myPPG.begin();
 
 	//wifi_init();
 	//if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
@@ -68,7 +66,6 @@ void setup() {
 	//}
 	
   	// Init ISRs
-	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), &ecgAcquireISR, FALLING); // sensor drives DRDY LOW when sample ready
 	timerAttachInterrupt(timer, &timingISR, true);
 	
 	// Init timer
@@ -79,7 +76,7 @@ void setup() {
 	start_time = esp_timer_get_time();
 	//ecg_init();
 	//myECG.begin(); 
-	myPPG.begin();
+	
 	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
   
