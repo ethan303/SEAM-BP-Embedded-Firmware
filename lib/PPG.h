@@ -90,6 +90,6 @@ enum ProcStateECG { INIT_PPG,
     uint32_t lastindMaxDiff;    // index of last most negative derivative
     uint16_t RRinterval;       // latest RR interval in ms
     bool heartbeat;
-    const float PPG_DER_THRESHOLD = -750;
+    const float PPG_DER_THRESHOLD = -175;
 };
 #endif

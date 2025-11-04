@@ -35,19 +35,31 @@ void PPG::begin() {
 
 void PPG::update() {
     auto numNewSamples = checkSamples();
+    //Serial.printf("Value of numNewSamples: %d\n", numNewSamples);
     while(!empty()){
         readSample();
         baselineUpdate();
-        firFilter();
-        if (raw_sample.tag == MAX86174_TAG_MEAS1_PPG2) {
-            Serial.printf(">Raw1:%d\n", raw_sample);
-            Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
-        } else if (raw_sample.tag == MAX86174_TAG_MEAS2_PPG1){
-            Serial.printf(">Raw2:%d\n", raw_sample);
-            Serial.printf(">Filtered2:%.2f\n", filteredSample[0]);
+        
+        // if(raw_sample.tag == MAX86174_TAG_MEAS1_PPG1){
+            
+            
+        // }
+
+        if(raw_sample.tag == MAX86174_TAG_MEAS1_PPG2){
+            firFilter();
+            // Serial.printf(">Raw1:%d\n", raw_sample.val);
+            // Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
         }
+
+        // if (raw_sample.tag == MAX86174_TAG_MEAS1_PPG2) {
+        //     Serial.printf(">Raw1:%d\n", raw_sample);
+        //     Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
+        // } else if (raw_sample.tag == MAX86174_TAG_MEAS2_PPG1){
+        //     Serial.printf(">Raw2:%d\n", raw_sample);
+        //     Serial.printf(">Filtered2:%.2f\n", filteredSample[0]);
+        // }
     }
-    //detectPeak();
+    detectPeak();
 }
 
 void PPG::readSample() {
@@ -119,6 +131,8 @@ void PPG::detectPeak() {
 
     filtDerivative [1] = filtDerivative[0];
     filtDerivative[0] = filteredSample[0] - filteredSample[1];
+    //Serial.printf(">Derivative:%.2f\n", filtDerivative[0]);
+
 
     heartbeat = false;
     windowSend = false; 
@@ -129,6 +143,7 @@ void PPG::detectPeak() {
                 procState = SEARCH_PEAK_PPG;
                 currentMaxDiff = filtDerivative[0];
                 indMaxDiff = numSamp;
+                Serial.printf("Init_PPG: Found first instance\n");
             }
         break;
 
@@ -137,7 +152,8 @@ void PPG::detectPeak() {
                 indMaxDiff = numSamp;
                 currentMaxDiff = filtDerivative[0];
                 candidatePulseWidth = 1;  
-                procState = PEAK_CANDIDATE_PPG;  
+                procState = PEAK_CANDIDATE_PPG;
+                Serial.printf("Search_peak_PPG: Found candidate!\n");
             }
         break;
         
@@ -149,7 +165,7 @@ void PPG::detectPeak() {
                     indMaxDiff = numSamp;
                 }
             } else {
-                if (candidatePulseWidth >= 2) {
+                if (candidatePulseWidth >= 1) { // Changed to 1, in our case looks like it might not be >=2?
                     RRinterval = (indMaxDiff - lastindMaxDiff) * fsInterval;
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;

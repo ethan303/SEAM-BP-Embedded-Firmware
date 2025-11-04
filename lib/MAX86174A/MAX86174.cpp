@@ -46,16 +46,18 @@ MAX86174::MAX86174(uint8_t i2cen, uint8_t afesel)
 void MAX86174::setup()
 {
 
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0);
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x7f);
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0xfe);
+
     // MAX86174_BM_MEAS_AVER
     delay(10);
     // LED 0 corresponds to LED 1 on the current board
     // LED 1 Corresponds to LED 2 on the current board ...
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, MAX86174_BM_PPG2_PWRDN);
     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 1); // Reset Device
+    
     delay(10);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x00);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0xA4);
 
     // CONFIG- AMBIENT (3V3 direct powered LED)
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN ); // Enable Measurement 1
@@ -77,7 +79,7 @@ void MAX86174::setup()
     // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
 
     // CONFIG- LED Enable (Header LED) (BOARD 2)
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN  + MAX86174_BM_MEAS2_EN); // Enable Measurement 1
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN); // Enable Measurement 1
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE);
     writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
@@ -86,12 +88,12 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
 
-    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, (0x1 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, (0x1 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+    // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
 
 
 
