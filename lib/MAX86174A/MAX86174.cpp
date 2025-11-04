@@ -57,7 +57,7 @@ void MAX86174::setup()
     delay(10);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x00);
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0xA4);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x82);
 
     // CONFIG- AMBIENT (3V3 direct powered LED)
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN ); // Enable Measurement 1

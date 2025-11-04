@@ -58,8 +58,9 @@ void PPG::update() {
         //     Serial.printf(">Raw2:%d\n", raw_sample);
         //     Serial.printf(">Filtered2:%.2f\n", filteredSample[0]);
         // }
+        detectPeak();
     }
-    detectPeak();
+    
 }
 
 void PPG::readSample() {
@@ -165,7 +166,7 @@ void PPG::detectPeak() {
                     indMaxDiff = numSamp;
                 }
             } else {
-                if (candidatePulseWidth >= 1) { // Changed to 1, in our case looks like it might not be >=2?
+                if (candidatePulseWidth >= 2) { // Changed to 1, in our case looks like it might not be >=2?
                     RRinterval = (indMaxDiff - lastindMaxDiff) * fsInterval;
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
