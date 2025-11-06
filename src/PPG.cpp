@@ -37,27 +37,16 @@ void PPG::update() {
     auto numNewSamples = checkSamples();
     //Serial.printf("Value of numNewSamples: %d\n", numNewSamples);
     while(!empty()){
+        
         readSample();
         baselineUpdate();
-        
-        // if(raw_sample.tag == MAX86174_TAG_MEAS1_PPG1){
-            
-            
-        // }
-
         if(raw_sample.tag == MAX86174_TAG_MEAS1_PPG2){
+            sample_timestamp += 5;
             firFilter();
-            // Serial.printf(">Raw1:%d\n", raw_sample.val);
-            // Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
+            sendSerial(sample_timestamp, raw_sample.val);
+            // Serial.printf("Timestamp: %d\n", sample_timestamp);
+            // Serial.printf("Filtered Sample: %.2f\n", filteredSample[0]);
         }
-
-        // if (raw_sample.tag == MAX86174_TAG_MEAS1_PPG2) {
-        //     Serial.printf(">Raw1:%d\n", raw_sample);
-        //     Serial.printf(">Filtered1:%.2f\n", filteredSample[0]);
-        // } else if (raw_sample.tag == MAX86174_TAG_MEAS2_PPG1){
-        //     Serial.printf(">Raw2:%d\n", raw_sample);
-        //     Serial.printf(">Filtered2:%.2f\n", filteredSample[0]);
-        // }
         detectPeak();
     }
     
@@ -81,13 +70,27 @@ bool PPG::empty(){
 
 
 void PPG::baselineUpdate() {
+    // OLD BASELINE ALG
     sumBaseline += float(raw_sample.val);
     baselineCount++;
     if (baselineCount >= baselineWindow) {
         baseline = sumBaseline / baselineWindow;
         sumBaseline = 0;
         baselineCount = 0;
+        //Serial.printf("New baseline: %d\n", baseline);
     }
+
+    // static bl_array[BL_WIN]
+    
+    // // NEW BASELINE ALG??
+    // static int bl_first_fill = 1;
+    // bl_sum -= bl_array[baseline_count]; // Subtract oldest element out
+    // bl_array[baseline_count] = current_samp; // Insert new into oldest that we just subtracted
+    // bl_sum += bl_array[baseline_count];
+    // baseline_count++;
+    // baseline_count = baseline_count % BL_WIN;
+    // baseline = (bl_first_fill < 128) ? (bl_sum/bl_first_fill) : (bl_sum/BL_WIN);
+    // bl_first_fill++;
 }
 
 
@@ -107,14 +110,14 @@ void PPG::firFilter() {
 
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += B[i] * history[i];
+        sum += B2[i] * history[i];
     }
     filteredSample[0] = sum;
     
 
     if (!capturingWindow) {
-    windowBuffer[windowIndex] = filteredSample[0];
-    windowIndex = (windowIndex + 1) % WINDOW_SIZE;
+        windowBuffer[windowIndex] = filteredSample[0];
+        windowIndex = (windowIndex + 1) % WINDOW_SIZE;
     }
 
     // DEBUGGING (every 10 samples) ---------------
@@ -133,8 +136,6 @@ void PPG::detectPeak() {
     filtDerivative [1] = filtDerivative[0];
     filtDerivative[0] = filteredSample[0] - filteredSample[1];
     //Serial.printf(">Derivative:%.2f\n", filtDerivative[0]);
-
-
     heartbeat = false;
     windowSend = false; 
 
@@ -144,7 +145,7 @@ void PPG::detectPeak() {
                 procState = SEARCH_PEAK_PPG;
                 currentMaxDiff = filtDerivative[0];
                 indMaxDiff = numSamp;
-                Serial.printf("Init_PPG: Found first instance\n");
+                //Serial.printf("Init_PPG: Found first instance\n");
             }
         break;
 
@@ -154,7 +155,7 @@ void PPG::detectPeak() {
                 currentMaxDiff = filtDerivative[0];
                 candidatePulseWidth = 1;  
                 procState = PEAK_CANDIDATE_PPG;
-                Serial.printf("Search_peak_PPG: Found candidate!\n");
+                //Serial.printf("Search_peak_PPG: Found candidate!\n");
             }
         break;
         
@@ -171,14 +172,17 @@ void PPG::detectPeak() {
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
 
-                    // DEBUGGING: PEAK FOUND -----------------------
-                    Serial.println("----[DEBUG] R-Peak detected!!!----");
-                    Serial.print(" Sample #: "); Serial.print(numSamp);
-                    Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
-                    Serial.print("RR Interval (PPG) (ms): "); Serial.println(RRinterval);
-                    Serial.println("-----------------------------");
-                    // --------------------------------------------
-                    capturePeakWindow();
+                    if(RRinterval > 500){ // Filter out anything not correct
+                        // DEBUGGING: PEAK FOUND -----------------------
+                        // Serial.println("----[DEBUG] R-Peak detected!!!----");
+                        // Serial.print(" Sample #: "); Serial.print(numSamp);
+                        // Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
+                        // Serial.print("RR Interval (PPG) (ms): "); Serial.println(RRinterval);
+                        // Serial.println("-----------------------------");
+                        // // --------------------------------------------
+                        //capturePeakWindow();
+                    }
+                    
 
                 }
                 procState = SEARCH_PEAK_PPG;
@@ -236,6 +240,29 @@ bool PPG::getPeakWindow(float* buffer) {
     }
     windowSend = false; // clear after reading
     return true;
+}
+
+void PPG::sendSerial(uint32_t timestamp, int32_t ppg1){
+  uint8_t float_buf[4];
+//   memcpy(float_buf, &ppg1, 4);
+  msg[0] = 0x55; // Header
+
+
+  msg[1] = (uint8_t)(timestamp & 0xFF);
+  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
+  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
+  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
+
+  msg[5] = (uint8_t)((ppg1 & 0xFF));
+  msg[6] = (uint8_t)((ppg1 >> 8) & 0xFF);
+  msg[7] = (uint8_t)((ppg1 >> 16) & 0xFF);
+  msg[8] = (uint8_t)((ppg1 >> 24) & 0xFF);
+
+  msg[SERIAL_LENGTH-1] = msg[1];
+  for(int i=2; i<SERIAL_LENGTH-1; i++){
+    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
+  }
+  Serial.write(msg, SERIAL_LENGTH);
 }
 
 

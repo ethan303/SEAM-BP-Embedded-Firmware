@@ -59,6 +59,7 @@ void setup() {
 	digitalWrite(LED_BUILTIN, LOW);
 	timer = timerBegin(0, 80, true);
 	myPPG.begin();
+	//myECG.begin(); 
 
 	//wifi_init();
 	//if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
@@ -69,13 +70,12 @@ void setup() {
 	timerAttachInterrupt(timer, &timingISR, true);
 	
 	// Init timer
-	timerAlarmWrite(timer, 100000, true);
+	timerAlarmWrite(timer, 20000, true);
 	timerAlarmEnable(timer); // STARTS INTERRUPTS
 
 	Serial.println("Initiating timing test for sensor init...");
 	start_time = esp_timer_get_time();
-	//ecg_init();
-	//myECG.begin(); 
+	
 	
 	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
@@ -153,3 +153,5 @@ void time_sync(){
 	}
 	Serial.printf("Error: Failed to sync time\n");
 }
+
+
