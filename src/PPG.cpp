@@ -49,10 +49,11 @@ void PPG::update() {
             // Serial.printf("Current time between serial sends: %d\n", (millis() - current_time)); // Measures time between sending (for assessing precise BW usage)
             // current_time = millis();
             // Serial.printf("Sending serial peak value of: %d\n", peak);
-            sendSerial(sample_timestamp, raw_sample.val, filteredSample[0], peak);
-             //Serial.printf("Timestamp: %d\n", sample_timestamp);
-             //Serial.printf("Raw sample: %d\n", raw_sample.val);
-             //Serial.printf("Filtered Sample: %.2f\n", filteredSample[0]);
+            //sendSerial(sample_timestamp, raw_sample.val, filteredSample[0], peak);
+             Serial.printf(">Timestamp: %d\n", sample_timestamp);
+            // Serial.printf(">Raw sample: %d\n", raw_sample.val);
+             Serial.printf(">Filtered Sample: %.2f\n", filteredSample[0]);
+
             #endif
         }
         
