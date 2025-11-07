@@ -58,7 +58,7 @@ float windowBuffer[250]; // Save around a second and change bigger history
 uint32_t featureBuffer[7304];
 uint32_t filteredTotal[7304];
 uint32_t derivativeTotal[7304];
-uint32_t derivBuffer[250];
+int derivBuffer[250];
 
 // Function prototypes
 void update_ppg();
@@ -128,17 +128,19 @@ void detectPeak() {
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
                     int32_t temp_deriv;
-                    featureBuffer[nsamp-1] = 400000;
+                    
                     printf("Peak index: %d\n", indMaxDiff);
                     
-                    for(int i=0; i<WINDOW_SIZE; i++){
+                    for(int i=0; i<250; i++){
                         // Go backwards and find the last 0 derivative crossing
-                        //printf("Current windowIndex: %d\n", windowIndex);
-                        int curr = (windowIndex - i - 1 + WINDOW_SIZE) % WINDOW_SIZE;
-                        int prev = (curr - 1 + WINDOW_SIZE) % WINDOW_SIZE;
-                        float deriv = windowBuffer[curr]-windowBuffer[prev];
-                        if(deriv > -0.01 && deriv < 0.01 && nsamp > 250){
-                            //printf("Found the pulse start!\n");
+                        
+                        if(derivBuffer[i] < 0.01 && derivBuffer[i] > -0.01  && nsamp > 250){
+                            printf("Found the pulse start!\n");
+                            printf("Derivative Buffer: %d\n", derivBuffer[i]);
+                            printf("Index of buffer: %d\n", i);
+                            featureBuffer[nsamp-i-1] = 400000;
+                            printf("Feature Buffer backed up index: %d\n", nsamp-i-1);
+                            printf("Feature Buffer end of peak index: %d\n", nsamp-1);
                             
                             break;
                         }
@@ -175,8 +177,10 @@ void firFilter() {
     filtDerivative [1] = filtDerivative[0];
     filtDerivative[0] = filteredSample[0] - filteredSample[1];
     for (int i = 249; i > 0; i--) {
-        derivBuffer[i] = derivBuffer[i - 1];
+        derivBuffer[i] = derivBuffer[i - 1]; 
     }
+    derivBuffer[0] = filtDerivative[0]; // Maintain larger buffer
+   // printf("Derivative Buffer: %d\n", derivBuffer[0]);
 
     // Also here put filteredSample into bigger windowBuffer for processing and transmission
     windowBuffer[windowIndex] = filteredSample[0];
