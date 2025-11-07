@@ -49,7 +49,7 @@ void PPG::update() {
             // Serial.printf("Current time between serial sends: %d\n", (millis() - current_time)); // Measures time between sending (for assessing precise BW usage)
             // current_time = millis();
             // Serial.printf("Sending serial peak value of: %d\n", peak);
-            sendSerial(sample_timestamp, raw_sample.val, filteredSample[0], peak);
+            sendSerial(sample_timestamp, filteredSample[0]);
              //Serial.printf("Timestamp: %d\n", sample_timestamp);
              //Serial.printf("Raw sample: %d\n", raw_sample.val);
              //Serial.printf("Filtered Sample: %.2f\n", filteredSample[0]);
@@ -249,7 +249,7 @@ bool PPG::getPeakWindow(float* buffer) {
     return true;
 }
 
-void PPG::sendSerial(uint32_t timestamp, int32_t ppg1, int32_t ppg2, int32_t peak){
+void PPG::sendSerial(uint32_t timestamp, int32_t ppg1){
   msg[0] = 0x55; // Header
 
 
@@ -262,16 +262,6 @@ void PPG::sendSerial(uint32_t timestamp, int32_t ppg1, int32_t ppg2, int32_t pea
   msg[6] = (uint8_t)((ppg1 >> 8) & 0xFF);
   msg[7] = (uint8_t)((ppg1 >> 16) & 0xFF);
   msg[8] = (uint8_t)((ppg1 >> 24) & 0xFF);
-
-  msg[9] = (uint8_t)((ppg2 & 0xFF));
-  msg[10] = (uint8_t)((ppg2 >> 8) & 0xFF);
-  msg[11] = (uint8_t)((ppg2 >> 16) & 0xFF);
-  msg[12] = (uint8_t)((ppg2 >> 24) & 0xFF);
-
-  msg[13] = (uint8_t)((peak & 0xFF));
-  msg[14] = (uint8_t)((peak >> 8) & 0xFF);
-  msg[15] = (uint8_t)((peak >> 16) & 0xFF);
-  msg[16] = (uint8_t)((peak >> 24) & 0xFF);
 
   msg[SERIAL_LENGTH-1] = msg[1];
   for(int i=2; i<SERIAL_LENGTH-1; i++){

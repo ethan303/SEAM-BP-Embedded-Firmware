@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 18
+#define SERIAL_LENGTH 10
 #ifndef PPG_H
 #define PPG_H
 
@@ -30,7 +30,7 @@ private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
     void detectPeak(); // detect peaks in the filtered signal
-    void sendSerial(uint32_t timestamp, int32_t ppg1, int32_t ppg2, int32_t peak);
+    void sendSerial(uint32_t timestamp, int32_t ppg1);
     uint8_t msg[SERIAL_LENGTH];
         
 
