@@ -1,9 +1,11 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 10
+#define SERIAL_LENGTH 18
 #ifndef PPG_H
 #define PPG_H
+
+#define DEBUG 1
 
 class PPG {
 public:
@@ -28,29 +30,26 @@ private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
     void detectPeak(); // detect peaks in the filtered signal
-    void sendSerial(uint32_t timestamp, int32_t ppg1);
-    uint8_t msg[10];
+    void sendSerial(uint32_t timestamp, int32_t ppg1, int32_t ppg2, int32_t peak);
+    uint8_t msg[SERIAL_LENGTH];
         
 
 // ---------- Driver Object ----------
     MAX86174* ppg_sensor;
 
-    
-// ---------- Pins ----------
-    uint8_t _drdyPin; // Data Ready pin
-
 // ---------- Sampling / timing ----------
    volatile uint32_t numSamp = 0;
-   const uint16_t fs = 250; // Sampling frequency in Hz
+   const uint16_t fs = 200; // Sampling frequency in Hz
    const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
-   const uint16_t numCoefficients = 28; // Number of FIR filter coefficients
-   static const uint16_t NA = 3; 
+   const uint16_t numCoefficients = 72; // Number of FIR filter coefficients
+   static const uint16_t NA = 3;
+   uint32_t peak; // Peak variable for showing on debugging plots
 
 // ---------- Raw / filtered signals ----------
   ppg_sample raw_sample;
   uint32_t sample_timestamp = 0;
-  float history[28]; // History buffer for FIR filter
-  float filteredSample[NA]; // Latest filtered PPG sample
+  float history[72]; // History buffer for FIR filter
+  float filteredSample[72]; // Latest filtered PPG sample
   float filtDerivative[NA]; // Derivative of filtered signal for peak detection
 
 
@@ -62,27 +61,25 @@ private:
 
 
 // ---------- FIR Filter Coefficients ----------
- float B[28] = {
-      -0.00261593750983302, -0.00342004177861320, -0.00481534265185782, -0.00617856476600032, -0.00621084161135931,
-      -0.00319269831326030,	0.00454784674657403, 0.0180761698843438, 0.0373655176619654, 0.0610435096770269,
-       0.0864733630698441,	0.110181806200840,	0.128546032239392,	0.138573309357445,	0.138573309357445,
-       	0.128546032239392,	0.110181806200840,	0.0864733630698441,	0.0610435096770269,	0.0373655176619654,
-        0.0180761698843438,	0.00454784674657403, -0.00319269831326030,	-0.00621084161135931,
-        -0.00617856476600032, -0.00481534265185782, -0.00342004177861320, -0.00261593750983302
-    };  // determined using MATLAB DSP Toolbox designfilt function
+ float B[72] = {
+0.0001746267517,0.0003200988867,0.0005285800435,0.0007250130875,0.0008292720886,
+  0.0007473111036,0.0003963435884,-0.0002622219326,-0.001190433162,-0.002253395738,
+  -0.003220523242, -0.00379613624,-0.003680265974, -0.00265072193,-0.0006500149611,
+   0.002145466628, 0.005298659671,  0.00814591255, 0.009898805059, 0.009805285372,
+   0.007344256155, 0.002413703594,-0.004533523228, -0.01244835369,  -0.0197660476,
+   -0.02461261675, -0.02511323988, -0.01975254714,-0.007718846668,  0.01083996333,
+    0.03471028432,  0.06169278175,  0.08886901289,   0.1130174324,   0.1311094016,
+     0.1407961398,   0.1407961398,   0.1311094016,   0.1130174324,  0.08886901289,
+    0.06169278175,  0.03471028432,  0.01083996333,-0.007718846668, -0.01975254714,
+   -0.02511323988, -0.02461261675,  -0.0197660476, -0.01244835369,-0.004533523228,
+   0.002413703594, 0.007344256155, 0.009805285372, 0.009898805059,  0.00814591255,
+   0.005298659671, 0.002145466628,-0.0006500149611, -0.00265072193,-0.003680265974,
+   -0.00379613624,-0.003220523242,-0.002253395738,-0.001190433162,-0.0002622219326,
+  0.0003963435884,0.0007473111036,0.0008292720886,0.0007250130875,0.0005285800435,
+  0.0003200988867,0.0001746267517
+    };  // Fpass = 10Hz, Fstop = 20Hz @ Fs = 200Hz, FIR LPF
 
-float B2[28] = {
-    0.0116401501743713,	-0.0134703590651056,	-0.0186693643877048,
-    0.000370332328119637,	0.0204230991127085,	0.00346321019845226,
-	-0.0301414616119802,	-0.0175209243128201,	0.0374071646704659,
-	0.0411038445631898,	-0.0440680087122671,	-0.0915750039873290,
-	0.0483514264679489,	0.313272581126483,	0.450113988572915,
-	0.313272581126483,	0.0483514264679489,	-0.0915750039873290,
-    -0.0440680087122671,	0.0411038445631898,	0.0374071646704659,
-	-0.0175209243128201,	-0.0301414616119802,	0.00346321019845226,
-	0.0204230991127085,	0.000370332328119637	-0.0186693643877048,	
-    -0.0134703590651056,	0.0116401501743713
-};
+
 
 // --------- Window ----------
 static const uint16_t WINDOW_SIZE = 250; // Size of the sliding window
@@ -105,7 +102,12 @@ enum ProcStateECG { INIT_PPG,
     uint32_t indMaxDiff;        // index of current most negative derivative
     uint32_t lastindMaxDiff;    // index of last most negative derivative
     uint16_t RRinterval;       // latest RR interval in ms
+    uint32_t t_pulse_start;
+    uint32_t t_pulse_mid;
+    uint32_t t_pulse_end;
+    int32_t pulse_height;
+    int32_t pulse_width;
     bool heartbeat;
-    const float PPG_DER_THRESHOLD = -400;
+    const float PPG_DER_THRESHOLD = -300;
 };
 #endif
