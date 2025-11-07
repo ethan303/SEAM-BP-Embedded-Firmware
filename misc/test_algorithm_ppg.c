@@ -58,7 +58,13 @@ float windowBuffer[250]; // Save around a second and change bigger history
 uint32_t featureBuffer[7304];
 uint32_t filteredTotal[7304];
 uint32_t derivativeTotal[7304];
+<<<<<<< HEAD
 int derivBuffer[250];
+=======
+
+
+
+>>>>>>> c41716772c5915a12bd28bba96851208cf595b39
 
 // Function prototypes
 void update_ppg();
@@ -179,9 +185,13 @@ void firFilter() {
     for (int i = 249; i > 0; i--) {
         derivBuffer[i] = derivBuffer[i - 1]; 
     }
+<<<<<<< HEAD
     derivBuffer[0] = filtDerivative[0]; // Maintain larger buffer
    // printf("Derivative Buffer: %d\n", derivBuffer[0]);
 
+=======
+    derivBuffer[0] = filtDerivative[0];
+>>>>>>> c41716772c5915a12bd28bba96851208cf595b39
     // Also here put filteredSample into bigger windowBuffer for processing and transmission
     windowBuffer[windowIndex] = filteredSample[0];
     windowIndex = (windowIndex + 1) % 250;

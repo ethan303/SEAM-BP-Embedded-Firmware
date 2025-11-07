@@ -27,7 +27,7 @@ public:
     void capturePeakWindow();
     int32_t rawSample; // Latest raw ECG sample
     // initialize ECG sensor object
-    //ads1293 ecg;
+   // ads1293 ecg;
 
 private:
     void readSample();
