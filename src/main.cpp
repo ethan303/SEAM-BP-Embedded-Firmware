@@ -8,7 +8,8 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-#define FILT_MAX 28 // Let's say 28 coefficients for now
+
+#define DEBUG 0
 
 // WiFi Credentials:
 #define ssid "Student5"
@@ -39,7 +40,8 @@ uint32_t start_time;
 uint32_t total_time;
 uint8_t delay_ecg;
 bool show_time = false;
-bool check_ppg = false;
+bool check_data = false;
+
 
 void wifi_init();
 void time_sync();
@@ -58,39 +60,36 @@ void setup() {
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
 	timer = timerBegin(0, 80, true);
-	myPPG.begin();
-	//myECG.begin(); 
+	timerAttachInterrupt(timer, &timingISR, true);
+	timerAlarmWrite(timer, 20000, true);
+	timerAlarmEnable(timer); // STARTS INTERRUPTS
+
+	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
+	//myPPG.begin();
+	myECG.begin(); 
 
 	//wifi_init();
 	//if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
 	//	time_sync();
 	//}
-	
-  	// Init ISRs
-	timerAttachInterrupt(timer, &timingISR, true);
-	
-	// Init timer
-	timerAlarmWrite(timer, 20000, true);
-	timerAlarmEnable(timer); // STARTS INTERRUPTS
-
-	Serial.println("Initiating timing test for sensor init...");
-	start_time = esp_timer_get_time();
-	
-	
-	Serial.printf("Total time: %d\n", esp_timer_get_time() - start_time);
 
   
 }
 
 void loop() {
 
-	// Get samples from PPG fifo
-	if(check_ppg){
-		check_ppg = false;
-		myPPG.update();
+	// Get samples from PPG & ECG FIFO
+	if(check_data){
+		#if DEBUG
+			Serial.printf("[DEBUG] Updating ECG & PPG\n");
+		#endif
+		check_data = false;
+		//myPPG.update();
+
+		myECG.update();
 	}
 
-	//myECG.update();
+	
 }
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
@@ -111,17 +110,16 @@ void IRAM_ATTR timingISR(){ // ISR for handling timing
 		}
 	}
 
-	// Also set check_ppg flag to check ppg fifo
-	check_ppg = true;
-	current_time.ms += 100;
+	// Also set check_ppg flag to check ppg & ecg fifo
+	check_data = true;
+	current_time.ms += 20;
 }
 
 void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 2kHz
-	delay_ecg++;
-	if(delay_ecg % 100 == 0){
-		digitalWrite(LED_BUILTIN, led_state2);
-		led_state2 = !led_state2;
-	}
+	ADS1293::Samples ecg_data = myECG.ecg->getECGData();
+	if(ecg_data.ok){
+		myECG.pushSample(ecg_data.ch1);
+	} 
 }
 
 void wifi_init(){
@@ -153,5 +151,7 @@ void time_sync(){
 	}
 	Serial.printf("Error: Failed to sync time\n");
 }
+
+
 
 

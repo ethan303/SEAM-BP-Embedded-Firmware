@@ -2,16 +2,19 @@
 #define ECG_H
 
 #include <Arduino.h>
+#include "protocentral_ads1293.h"
 //#include <Wire.h>
-//#include "MAX30003/MAX30003.h"
 
 
-//#define DRDY_PIN 6
-//#define CSB_PIN 5
-//#define SCK_PIN 36
-//#define MOSI_PIN 35
-//#define MISO_PIN 37
-//#define TEST_LED 11
+#define SENDSERIAL 1
+#define SERIAL_LENGTH 18
+#define DRDY_PIN 6
+#define CSB_PIN 5
+#define SCK_PIN 36
+#define MOSI_PIN 35
+#define MISO_PIN 37
+#define TEST_LED 11
+#define ECG_LEN 15
 class ECG {
 public:
 
@@ -19,40 +22,51 @@ public:
     
     void begin(); // initialize the ECG module
     void update(); // update the ECG data
-   // int32_t getRawSample(); // get the latest raw ECG sample
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
     void capturePeakWindow();
     int32_t rawSample; // Latest raw ECG sample
-    // initialize ECG sensor object
-   // ads1293 ecg;
+
+    // Driver Object
+    ads1293* ecg;
+    volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
+    void pushSample(int32_t);
 
 private:
-    void readSample();
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
     void detectRPeak(); // detect R-peaks in the filtered signal
-    
 
+    bool getSample(int32_t&);
+    void sendSerialECG(uint32_t, int32_t, int32_t, int32_t);
+    
 
     
 // ---------- Pins ----------
     uint8_t _drdyPin; // Data Ready pin
 
 // ---------- Sampling / timing ----------
-   volatile uint32_t numSamp = 0;
-   const uint16_t fs = 250; // Sampling frequency in Hz
-   const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
-   const uint16_t numCoefficients = 28; // Number of FIR filter coefficients
-   static const uint16_t NA = 3; 
+
+    volatile uint32_t numSamp = 0;
+    const uint16_t fs = 200; // Sampling frequency in Hz
+    const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
+    const uint16_t numCoefficients = 73; // Number of FIR filter coefficients
+    static const uint16_t NA = 3; 
+    // Fifo variables
+    
+    volatile int8_t fifo_head;
+    volatile int8_t fifo_tail;
+    volatile uint32_t fifo_size;
+    uint64_t timestamp = 0;
+    uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
   
-  float history[28]; // History buffer for FIR filter
+  float history[73]; // History buffer for FIR filter
   float filteredSample[NA]; // Latest filtered ECG sample
-  float filtDerivative[NA]; // Derivative of filtered signal for peak detection
+  int32_t filtDerivative[NA]; // Derivative of filtered signal for peak detection
 
 
 // ---------- Baseline ----------
@@ -63,15 +77,23 @@ private:
 
 
 // ---------- FIR Filter Coefficients ----------
- float B[28] = {
-      -0.220648152503227, 0.0268977938156178, -0.0282396532253943, -0.0537028312627510,
-      -0.0268203024206437, 0.0268025778523376, 0.0567119416772693, 0.0306356342033761, 
-      -0.0332942524766661, -0.0788412759609819, -0.0498496703513519, 0.0643159457411898,
-       0.214422243433861, 0.319810961512634, 0.319810961512634,	0.214422243433861,
-       0.0643159457411898, -0.0498496703513519,	-0.0788412759609819, -0.0332942524766661,
-       0.0306356342033761,	0.0567119416772693,	0.0268025778523376,	-0.0268203024206437,
-       -0.0537028312627510,	-0.0282396532253943, 0.0268977938156178, -0.220648152503227
-    };  // determined using MATLAB DSP Toolbox designfilt function
+const float B_ECG[73] = {
+  -0.0001556846692,-0.000290942553,-0.0001241198916,0.0005774537567, 0.001497221529,
+   0.001751439413,0.0006636329927,-0.001228401321,-0.002176283859,-0.0007842805935,
+   0.002128340304, 0.003616601694, 0.001369902748,-0.003246544162,-0.005542346276,
+  -0.002034057165, 0.004958195146, 0.008233439177, 0.002800857415,-0.007500819396,
+   -0.01194308605,-0.003609455191,  0.01133445371,  0.01717301086, 0.004401540849,
+    -0.0173417069, -0.02501172759,-0.005109355319,  0.02766740695,  0.03846516088,
+   0.005669405218, -0.04954809695, -0.06972316653,-0.006029745564,   0.1336907148,
+     0.2781867981,   0.3394872844,   0.2781867981,   0.1336907148,-0.006029745564,
+   -0.06972316653, -0.04954809695, 0.005669405218,  0.03846516088,  0.02766740695,
+  -0.005109355319, -0.02501172759,  -0.0173417069, 0.004401540849,  0.01717301086,
+    0.01133445371,-0.003609455191, -0.01194308605,-0.007500819396, 0.002800857415,
+   0.008233439177, 0.004958195146,-0.002034057165,-0.005542346276,-0.003246544162,
+   0.001369902748, 0.003616601694, 0.002128340304,-0.0007842805935,-0.002176283859,
+  -0.001228401321,0.0006636329927, 0.001751439413, 0.001497221529,0.0005774537567,
+  -0.0001241198916,-0.000290942553,-0.0001556846692
+};
 
 // --------- Window ----------
 static const uint16_t WINDOW_SIZE = 250; // Size of the sliding window

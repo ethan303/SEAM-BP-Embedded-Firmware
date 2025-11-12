@@ -14,48 +14,71 @@ ECG::ECG() {}
 
 void ECG::begin() {
     
+    ecg = new ADS1293(DRDY_PIN, CSB_PIN);
+     ecg->begin(SCK_PIN, MISO_PIN, MOSI_PIN);
+     ecg->applyGlobalConfig(GlobalConfig::End);
+  	 ecg->configureChannel1(FlexCh1Mode::Default);
+	 ecg->configureChannel2(FlexCh2Mode::Default);
+	 ecg->enableCommonModeDetection(CMDetMode::Enabled);
+	 ecg->configureRLD(RLDMode::Default);
+	 ecg->configureOscillator(OscMode::Default);
+ 
+	 ecg->configureAFEShutdown(AFEShutdownMode::AFE_On);
+	 ecg->setSamplingRate(ADS1293::SamplingRate::SPS_200);
 
-     //ecg.begin(SCK_PIN, MISO_PIN, MOSI_PIN);
-  	 //ecg.configureChannel1(FlexCh1Mode::Default);
-	 //ecg.configureChannel2(FlexCh2Mode::Default);
-	 //ecg.enableCommonModeDetection(CMDetMode::Enabled);
-	 //ecg.configureRLD(RLDMode::Default);
-	 //ecg.configureOscillator(OscMode::Default);
-/*
-	 ecg.configureAFEShutdown(AFEShutdownMode::AFE_On);
-	 ecg.setSamplingRate(ADS1293::SamplingRate::SPS_100);
+	 ecg->setChannelGain(1, ADS1293::PgaGain::G8);
+	 ecg->setChannelGain(2, ADS1293::PgaGain::G8);
+	 ecg->setChannelGain(3, ADS1293::PgaGain::G8);
 
-	 ecg.setChannelGain(1, ADS1293::PgaGain::G8);
-	 ecg.setChannelGain(2, ADS1293::PgaGain::G8);
-	 ecg.setChannelGain(3, ADS1293::PgaGain::G8);
-
-	 ecg.configureDRDYSource(DRDYSource::Default);
-	 ecg.configureChannelConfig(ChannelConfig::Default3Lead);
-	 ecg.applyGlobalConfig(GlobalConfig::Start);
-  */  
+	 ecg->configureDRDYSource(DRDYSource::Default);
+	 ecg->configureChannelConfig(ChannelConfig::Default3Lead);
+	 ecg->applyGlobalConfig(GlobalConfig::Start);
     // DEBUGGING ----------------------------------
     Serial.println("ECG module initialized.");
     // --------------------------------------------
 }
 
 void ECG::update() {
-   // readSample();
-    numSamp++;
-    baselineUpdate();
-    firFilter();
-    detectRPeak();
+    #if DEBUG
+     Serial.printf("[DEBUG] Value of num_samples: %d\n", fifo_size);
+    #endif
+
+    while(getSample(rawSample)){
+        timestamp += 5; // 200Hz
+        numSamp++;
+        baselineUpdate();
+        firFilter();
+        detectRPeak();
+        // Serial.printf(">ecg1:%d\n", filteredSample[0]);
+        #if SENDSERIAL
+            sendSerialECG(timestamp, filteredSample[0], rawSample, filtDerivative[0]);
+        #endif
+    }
+    
 }
 
-void ECG::readSample() {
-    // read sample lol
-    numSamp++;
+bool ECG::getSample(int32_t& sample) {
+    if(fifo_size == 0){
+		return false; // No more samples to pop
+	} else {
+		// Some samples are left to be read
+		sample = ecg_fifo[fifo_head];
+		fifo_head = (fifo_head + 1) % ECG_LEN;
+		fifo_size--;
+		return true;
+	}
+}
 
-    // DEBUGGING (every 50 samples) --------------
-    if (numSamp % 50 == 0) {
-        Serial.print("[DEBUG] Sample #: ");
-        Serial.println(numSamp);
-    }
-    //  ------------------------------------------
+void ECG::pushSample(int32_t sample){
+	// Puts sample into fifo
+	if(fifo_size != ECG_LEN){ // Full, but circular, so keep overwriting and keep size same
+		fifo_size++;
+	} else {
+		fifo_head = (fifo_head + 1) % ECG_LEN;
+	}
+	ecg_fifo[fifo_tail] = sample;
+	fifo_tail = (fifo_tail + 1) % ECG_LEN;
+	
 }
 
 void ECG::baselineUpdate() {
@@ -82,7 +105,7 @@ void ECG::firFilter() {
 
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += B[i] * history[i];
+        sum += B_ECG[i] * history[i];
     }
     filteredSample[0] = sum;
 
@@ -91,14 +114,7 @@ void ECG::firFilter() {
     windowIndex = (windowIndex + 1) % WINDOW_SIZE;
     }
 
-    // DEBUGGING (every 10 samples) ---------------
-   // if (numSamp % 100 == 0) {
-     //   Serial.print("[DEBUG] Filtered Sample: ");
-       // Serial.println(filteredSample[0]);
-       // Serial.print("[DEBUG] Window Index: ");
-       // Serial.println(windowIndex);
-   // }
-    // --------------------------------------------
+
 }
 
 
@@ -141,14 +157,14 @@ void ECG::detectRPeak() {
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
 
-                    // DEBUGGING: PEAK FOUND -----------------------
-                    Serial.println("----[DEBUG] R-Peak detected!!!----");
-                    Serial.print(" Sample #: "); Serial.print(numSamp);
-                    Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
-                    Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
-                    Serial.println("-----------------------------");
-                    // --------------------------------------------
-                    capturePeakWindow();
+                    // // DEBUGGING: PEAK FOUND -----------------------
+                    // Serial.println("----[DEBUG] R-Peak detected!!!----");
+                    // Serial.print(" Sample #: "); Serial.print(numSamp);
+                    // Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
+                    // Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
+                    // Serial.println("-----------------------------");
+                    // // --------------------------------------------
+                    // capturePeakWindow();
 
                 }
                 procState = SEARCH_PEAK_ECG;
@@ -210,8 +226,37 @@ bool ECG::getPeakWindow(float* buffer) {
 
 
 
-// Getters
-//int32_t ECG::getRawSample() { return rawSample; }
-float ECG::getFilteredSample() { return filteredSample[0]; }
-uint16_t ECG::getRRInterval() { return RRinterval; }
-bool ECG::RpeakDetected() { return heartbeat; }
+void ECG::sendSerialECG(uint32_t timestamp, int32_t filt, int32_t raw, int32_t deriv){
+  msg[0] = 0x55; // Header
+
+  msg[1] = (uint8_t)(timestamp & 0xFF);
+  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
+  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
+  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
+
+  msg[5] = (uint8_t)(filt & 0xFF);
+  msg[6] = (uint8_t)((filt >> 8) & 0xFF);
+  msg[7] = (uint8_t)((filt >> 16) & 0xFF);
+  msg[8] = (uint8_t)((filt >> 24) & 0xFF);
+
+  msg[9] = (uint8_t)(raw & 0xFF);
+  msg[10] = (uint8_t)((raw >> 8) & 0xFF);
+  msg[11] = (uint8_t)((raw >> 16) & 0xFF);
+  msg[12] = (uint8_t)((raw >> 24) & 0xFF);
+
+  msg[13] = (uint8_t)(deriv & 0xFF);
+  msg[14] = (uint8_t)((deriv >> 8) & 0xFF);
+  msg[15] = (uint8_t)((deriv >> 16) & 0xFF);
+  msg[16] = (uint8_t)((deriv >> 24) & 0xFF);
+
+  msg[SERIAL_LENGTH-1] = msg[1];
+  for(int i=2; i<SERIAL_LENGTH-1; i++){
+    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
+  }
+
+  
+  Serial.write(msg, SERIAL_LENGTH);
+
+  Serial.flush();
+
+}
