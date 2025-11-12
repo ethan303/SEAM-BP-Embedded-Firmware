@@ -6,7 +6,7 @@
 //#include <Wire.h>
 
 
-#define SENDSERIAL 1
+#define SENDSERIAL 0
 #define SERIAL_LENGTH 18
 #define DRDY_PIN 6
 #define CSB_PIN 5

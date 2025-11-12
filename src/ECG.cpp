@@ -51,7 +51,7 @@ void ECG::update() {
         detectRPeak();
         // Serial.printf(">ecg1:%d\n", filteredSample[0]);
         #if SENDSERIAL
-            sendSerialECG(timestamp, filteredSample[0], rawSample, filtDerivative[0]);
+            sendSerialECG(timestamp, filteredSample[0], rawSample-4100000, filtDerivative[0]);
         #endif
     }
     
@@ -157,13 +157,13 @@ void ECG::detectRPeak() {
                     lastindMaxDiff = indMaxDiff;
                     heartbeat = true;
 
-                    // // DEBUGGING: PEAK FOUND -----------------------
-                    // Serial.println("----[DEBUG] R-Peak detected!!!----");
-                    // Serial.print(" Sample #: "); Serial.print(numSamp);
-                    // Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
-                    // Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
-                    // Serial.println("-----------------------------");
-                    // // --------------------------------------------
+                    // DEBUGGING: PEAK FOUND -----------------------
+                    Serial.println("----[DEBUG] R-Peak detected!!!----");
+                    Serial.print(" Sample #: "); Serial.print(numSamp);
+                    Serial.print("Index of Max Diff:"); Serial.println(indMaxDiff);
+                    Serial.print("RR Interval (ms): "); Serial.println(RRinterval);
+                    Serial.println("-----------------------------");
+                    // --------------------------------------------
                     // capturePeakWindow();
 
                 }
