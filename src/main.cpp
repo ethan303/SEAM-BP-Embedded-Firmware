@@ -10,7 +10,6 @@
 #define TEST_LED 11
 
 #define DEBUG 0
-
 // WiFi Credentials:
 #define ssid "Student5"
 #define password "Go Chargers!"
@@ -73,6 +72,20 @@ void setup() {
 	//	time_sync();
 	//}
 
+	// Read registers for verification of sampling frequency
+	bool status;
+	uint8_t regread;
+	uint32_t fs;
+	status = myECG.ecg->readRegister(Register::AFE_RES, regread);
+	
+	if(status && (regread & 0x08u) == 0x08u){
+		fs = 204800;
+	} else if(status && (regread & 0x00u) == 0x00u){
+		fs = 102400;
+	}
+	Serial.printf("Value of fs (SDM): %d\n", fs);
+
+
   
 }
 
@@ -87,6 +100,10 @@ void loop() {
 		//myPPG.update();
 
 		myECG.update();
+
+		#if SENDSERIAL
+			//sendSerial()
+		#endif
 	}
 
 	
