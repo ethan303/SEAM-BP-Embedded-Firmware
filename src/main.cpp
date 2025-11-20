@@ -72,18 +72,13 @@ void setup() {
 	//	time_sync();
 	//}
 
-	// Read registers for verification of sampling frequency
-	bool status;
-	uint8_t regread;
-	uint32_t fs;
-	status = myECG.ecg->readRegister(Register::AFE_RES, regread);
-	
-	if(status && (regread & 0x08u) == 0x08u){
-		fs = 204800;
-	} else if(status && (regread & 0x00u) == 0x00u){
-		fs = 102400;
+	for(int i=0; i<20; i++){
+		// Flash LED to signal full READY
+		digitalWrite(LED_BUILTIN, HIGH);
+		delay(50);
+		digitalWrite(LED_BUILTIN, LOW);
+		delay(50);
 	}
-	Serial.printf("Value of fs (SDM): %d\n", fs);
 
 
   
