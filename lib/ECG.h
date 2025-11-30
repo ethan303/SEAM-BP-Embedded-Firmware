@@ -18,7 +18,7 @@
 #define TS 1/FS
 
 // PT Algorithm preprocessor defines (ALL @ 267 Hz)
-#define INIT_SAMPLES FS*2  // # of learning phase samples @ 267 Hz
+#define INIT_SAMPLES FS*3  // # of learning phase samples @ 267 Hz
 #define DERIVATIVE_HISTORY 5
 #define MWI_WINDOW_SIZE 30
 #define BPF_SIZE 74 // may change
@@ -95,7 +95,7 @@ private:
 
 
 // --------- Window ----------
-static const uint16_t WINDOW_SIZE = 320; // Size of the sliding window
+static const uint16_t WINDOW_SIZE = 500; // Size of the sliding window
 static const uint16_t PRE_PEAK = 125; // Samples before the peak
 static const uint16_t POST_PEAK = 124; // Samples after the peak
 

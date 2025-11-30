@@ -102,6 +102,8 @@ void loop() {
 	}
 
 	
+
+	
 }
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
