@@ -3,7 +3,8 @@
 
 #include <Arduino.h>
 #include "protocentral_ads1293.h"
-#include "ecg_bpf_320hz.h"
+#include "pt_bpf_200hz.h"
+#include "ecg_lpf_400hz.h"
 
 #define SERIAL_LENGTH 22
 #define DRDY_PIN 6
@@ -14,19 +15,21 @@
 #define TEST_LED 11
 #define ECG_LEN 15
 
-#define FS 320 // CHANGE HERE
+#define FS 400 // CHANGE HERE
 #define TS 1/FS
+#define FS_PT 200
+#define TS_PT 5
 
 // PT Algorithm preprocessor defines (ALL @ 267 Hz)
-#define INIT_SAMPLES FS*3  // # of learning phase samples @ 267 Hz
+#define INIT_SAMPLES FS_PT*2 // # of learning phase samples @ 267 Hz
 #define DERIVATIVE_HISTORY 5
 #define MWI_WINDOW_SIZE 30
-#define BPF_SIZE 74 // may change
+#define BPF_SIZE 76 // may change
 #define SQUARED_SIZE 74
-#define INITIAL_AVG FS // Init to 60bpm to begin with
+#define INITIAL_AVG FS_PT // Init to 60bpm to begin with
 #define RR_BUF_SIZE 8
-#define MIN_RR_SAMPLES 200/TS // minimum amount of samples before searching again (200ms @ 267 Hz)
-#define SOFT_RR_SAMPLES 360/TS // If RR interval detected is <= 360ms, could be a T-wave. this tracks # samples for that
+#define MIN_RR_SAMPLES 200/TS_PT // minimum amount of samples before searching again (200ms @ 267 Hz)
+#define SOFT_RR_SAMPLES 360/TS_PT // If RR interval detected is <= 360ms, could be a T-wave. this tracks # samples for that
 
 class ECG {
 public:
@@ -50,14 +53,18 @@ public:
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
-    void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
+
 
     // Pan-Tompkins algorithm functions
     float panTompkinsDerivative(); // 5-point derivative filter
-
+    void ptFiltering();
     bool getSample(int32_t&);
     void sendSerialECG(uint32_t, int32_t, int32_t, int32_t, int32_t);
+    void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
     
+
+    // Interpolation and sending to ML
+    bool splineInterpolator(float);
 
     
 // ---------- Pins ----------
@@ -66,9 +73,10 @@ private:
 // ---------- Sampling / timing ----------
 
     volatile uint32_t nsamp = 0;
+    uint32_t nsamp_pt = 0;
     const uint16_t fs = FS; // Sampling frequency in Hz
     const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
-    const uint16_t numCoefficients_BPF = 74; // Number of FIR filter coefficients
+    const uint16_t numCoefficients_BPF = 76; // Number of FIR filter coefficients
  
     // Fifo variables
     volatile int8_t fifo_head;
@@ -78,7 +86,11 @@ private:
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
-  float raw_buf[74]; // History buffer for FIR filter
+  float raw_buf[76]; // History buffer for FIR filter
+  float ecg_lpf_buf[ML_L];
+  int32_t ml_sample;
+  int32_t mlWindow[1250]; // 5 second window -> use this (find latencies) for capturePeakWindow
+
  
 
 
@@ -110,6 +122,7 @@ volatile bool capturingWindow = false; // Flag to pause writes during window cap
 enum peak_detect_state {INIT, LEARNING_P1, SEARCH_PEAK, PEAK_TRACKING, REFRACTORY, SEARCH_BACK};
 enum peak_detect_state peak_state;
 int32_t ecg_bpf_buf[BPF_SIZE];              // Bandpass filtered signal buffer (current + 2 previous)
+int32_t pt_input_buf[BPF_SIZE]; // For input of raw 200Hz
 float deriv_buf[DERIVATIVE_HISTORY];  // Derivative filter history buffer
 float curr_deriv;
 
@@ -154,6 +167,11 @@ float missed_peak_value = 0;
 int missed_peak_index = 0;
 float prev_slope = 0; // Slope tracking for T wave supression in SOFT refractory
 
+int32_t sum_pt = 0;
+uint16_t pt_count = 0;
+
+
+
 // RR interval history
 float rr_intervals_recent[8];
 float rr_intervals_nom[8];
@@ -162,6 +180,8 @@ uint8_t rr_count_nom = 0;
 uint8_t rr_count_recent = 0;
 float avg_rr_nom = INITIAL_AVG;
 float avg_rr_recent = INITIAL_AVG;
+
+int missed_counter = 0;
 
 struct ecg_features {
   float rr_interval;
