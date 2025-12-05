@@ -1,8 +1,10 @@
 #include <Arduino.h>
 #include "WiFi.h"
+#include "WiFiClientSecure.h"
 #include "time.h"
 #include "../lib/ECG.h"	// include library for ECG
 #include "../lib/PPG.h"
+#include "FreeRTOS.h"
 
 #define SCK_PIN 36
 #define MOSI_PIN 35
@@ -16,6 +18,14 @@
 const char* ntpServer = "pool.ntp.org";
 bool led_state = false;
 bool led_state2 = false;
+bool wifi_reconnect = false;
+
+TaskHandle_t acqTask_h;
+TaskHandle_t procTask_h;
+TaskHandle_t connTask_h;
+QueueHandle_t xEcgQueue;
+
+
 
 enum MAIN_STATE {INIT, READY, RUN};
 struct timing_t {
@@ -42,13 +52,17 @@ bool show_time = false;
 bool check_data = false;
 
 
-void wifi_init();
-void time_sync();
+void wifiInit();
+void timeSync();
 void IRAM_ATTR timingISR();
 void IRAM_ATTR ecgAcquireISR();
+void process(void*);
+void acquire(void*); // This is only needed for acquisition of ECG
+void connections(void*);
 
 ECG myECG;
 PPG myPPG;
+
 
 void setup() {
 	Serial.begin(115200);
@@ -63,14 +77,24 @@ void setup() {
 	timerAlarmWrite(timer, 20000, true);
 	timerAlarmEnable(timer); // STARTS INTERRUPTS
 
-	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
+	
 	//myPPG.begin();
 	myECG.begin(); 
 
-	//wifi_init();
-	//if(WiFi.status() == WL_CONNECTED){ // NTP sync if connected
-	//	time_sync();
-	//}
+	
+
+	// Create RTOS tasks (stack sizes are a guess for now...)
+	xEcgQueue = xQueueCreate(ECG_LEN, sizeof(int32_t));
+	if(xEcgQueue == NULL){
+		// Error creating the queue
+		Serial.printf("Error creating RTOS Queue\n");
+		return;
+	}
+	xTaskCreate(process, "ProcessingTask", 10240, NULL, 5, &procTask_h);
+	xTaskCreate(acquire, "ECGAcquireTask", 4000, NULL, 20, &acqTask_h);
+	xTaskCreate(connections, "ConnectionTask", 6000, NULL, 5,  &connTask_h);
+	
+	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
 
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
@@ -79,32 +103,80 @@ void setup() {
 		digitalWrite(LED_BUILTIN, LOW);
 		delay(50);
 	}
-
-
   
 }
 
-void loop() {
+void process(void* param){
+	int32_t ecgRawSample;
+	for(;;){ // Inf loop
+		// Get samples from PPG & ECG FIFO
+			#if DEBUG
+				Serial.printf("[DEBUG] Updating ECG & PPG\n");
+			#endif
+			check_data = false;
+			//myPPG.update();
 
-	// Get samples from PPG & ECG FIFO
-	if(check_data){
-		#if DEBUG
-			Serial.printf("[DEBUG] Updating ECG & PPG\n");
-		#endif
-		check_data = false;
-		//myPPG.update();
+			while(xQueueReceive(xEcgQueue, &ecgRawSample, 10) == pdTRUE){ // Wrapping ECG updates using main code RTOS queue
+				//Serial.printf("Receiving sample in process from xEcgQueue");
+				myECG.update(ecgRawSample);
+			}
 
-		myECG.update();
+			#if SENDSERIAL
+				//sendSerial()
+			#endif
 
-		#if SENDSERIAL
-			//sendSerial()
-		#endif
+		vTaskDelay(pdMS_TO_TICKS(20)); // 20 ms poll
+		
 	}
+}
 
-	
+void acquire(void* param){
+	const TickType_t xBlockTime = pdMS_TO_TICKS(500);
+	uint32_t ulNotifiedValue;
+	for(;;){ // Do safe SPI transaction here when awoken from ISR
+		ulNotifiedValue = ulTaskNotifyTake(pdFALSE, xBlockTime);
+		if(ulNotifiedValue > 0){ // woke up due to an isr?
+			ADS1293::Samples ecg_data = myECG.ecg->getECGData();
+			if(ecg_data.ok){
+				xQueueSend(xEcgQueue, &(ecg_data.ch1), 0);
+				//Serial.printf("Pushing sample in acquire to xEcgQueue");
+			}
 
+		}
+		
+	}
 	
 }
+
+void connections(void* param){
+	uint32_t schedule_counter = 0;
+	wifiInit();
+	if(WiFi.status() == WL_CONNECTED){
+		timeSync(); // Sync time
+	}
+	for(;;){
+		// Check if we need to schedule any reconnections
+		if(wifi_reconnect){
+			schedule_counter++; // Increment counter
+			if(schedule_counter == 10){ // 5s for now
+				schedule_counter = 0;
+				wifi_reconnect = false;
+				Serial.printf("Attempting WiFi connection...\n");
+				WiFi.begin(ssid, password);
+			}
+		} else { // No waiting event
+			if(WiFi.status() != WL_CONNECTED){
+				// Schedule reconnect
+				Serial.printf("WiFi not connected, attempting reconnection...\n");
+				wifi_reconnect = true;
+			}
+		}
+
+		vTaskDelay(pdMS_TO_TICKS(500));
+	}
+}
+
+void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
 void IRAM_ATTR timingISR(){ // ISR for handling timing
 	digitalWrite(TEST_LED, led_state); // Just blink for now to test timer ISR execution timing
@@ -125,26 +197,32 @@ void IRAM_ATTR timingISR(){ // ISR for handling timing
 	}
 
 	// Also set check_ppg flag to check ppg & ecg fifo
-	check_data = true;
 	current_time.ms += 20;
 }
 
-void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 2kHz
-	ADS1293::Samples ecg_data = myECG.ecg->getECGData();
-	if(ecg_data.ok){
-		myECG.pushSample(ecg_data.ch1);
-	} 
+void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 400Hz
+	// DO NOT do SPI transactions in ISR. Instead, wake high priority task
+	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+	vTaskNotifyGiveFromISR(acqTask_h, &xHigherPriorityTaskWoken);
+	portYIELD_FROM_ISR(xHigherPriorityTaskWoken); // Called if acqTask is higher priority
 }
 
-void wifi_init(){
+void wifiInit(){
 	Serial.print("Connecting to WiFi network..");
 	WiFi.begin(ssid, password);
-	while(WiFi.status() != WL_CONNECTED){ Serial.print("."); delay(1000);}
-	Serial.print("Connected!\n");
+	vTaskDelay(pdMS_TO_TICKS(3000)); // Delay
+	if(WiFi.status() != WL_CONNECTED){
+		// Connection failed, schedule another one
+		Serial.printf("Connection failed, retrying later...\n");
+		wifi_reconnect = true;
+	} else {
+		Serial.print("Connected!\n");
+	}
+	
 }
 
 
-void time_sync(){
+void timeSync(){
 	// Synchronize time
 	Serial.print("Getting local time from server...");
 	configTime((-5*3600), 0, ntpServer);

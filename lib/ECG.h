@@ -37,7 +37,7 @@ public:
     ECG(); // constructor with DRDY pin
     
     void begin(); // initialize the ECG module
-    void update(); // update the ECG data
+    void update(int32_t); // update the ECG data
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
@@ -86,7 +86,7 @@ private:
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
-  float raw_buf[76]; // History buffer for FIR filter
+  float raw_buf[BPF_SIZE]; // History buffer for FIR filter
   float ecg_lpf_buf[ML_L];
   int32_t ml_sample;
   int32_t mlWindow[1250]; // 5 second window -> use this (find latencies) for capturePeakWindow
@@ -116,6 +116,9 @@ uint16_t windowIndex = 0; // Current index in the circular buffer
 bool windowSend = false; // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE]; // Output window around detected peak
 volatile bool capturingWindow = false; // Flag to pause writes during window capture
+int32_t windowRaw[WINDOW_SIZE];
+uint32_t rawIndex = 0;
+
 
 // ---------- Pan-Tompkins QRS Detection ----------
 // Pan-Tompkins algorithm buffers & variables
@@ -127,6 +130,7 @@ float deriv_buf[DERIVATIVE_HISTORY];  // Derivative filter history buffer
 float curr_deriv;
 
 float ecg_sq_buf[SQUARED_SIZE];
+uint32_t squaredIndex = 0;
 
 float mwi_buf[MWI_WINDOW_SIZE]; // Moving window integration buffer
 uint16_t mwi_index = 0;       // Index for circular MWI buffer
@@ -169,6 +173,7 @@ float prev_slope = 0; // Slope tracking for T wave supression in SOFT refractory
 
 int32_t sum_pt = 0;
 uint16_t pt_count = 0;
+int32_t pt_sample;
 
 
 

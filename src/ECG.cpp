@@ -72,12 +72,8 @@ void ECG::begin() {
     // --------------------------------------------
 }
 
-void ECG::update() {
-    #if DEBUG
-     Serial.printf("[DEBUG] Value of num_samples: %d\n", fifo_size);
-    #endif
-
-    while(getSample(rawSample)){
+void ECG::update(int32_t incomingSample) {
+        rawSample = incomingSample; // Wrapper assign to class object
         timestamp += 2; // 400Hz ts
         nsamp++;
         rawSample -= 4100000;
@@ -85,9 +81,9 @@ void ECG::update() {
         firFilter();
         // Base frequency of 400Hz, interpolate to 250Hz for ML
         // Ratio of 400/250 = 1.6
-        if(sincInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
+        if(splineInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
             // We get interpolated sample @ 250Hz
-
+            //sendSerialECG(nsamp, ml_sample, ecg_lpf_buf[0], curr_integrated/100000, marked);
         }
         
         // Decimate for Heart Beat detection
@@ -108,6 +104,7 @@ void ECG::update() {
             
             
         } 
+        //sendSerialECG(nsamp, ecg_lpf_buf[0], rawSample, curr_integrated/100000, marked);
         
         #if SENDSERIAL
 
@@ -116,7 +113,6 @@ void ECG::update() {
             marked = 0;
         #endif
         //Serial.printf(">ecg: %d\n", ecg_bpf_buf[0]);
-    }
     
 }
 
@@ -204,13 +200,13 @@ void ECG::firFilter() {
 
 
     // LPF @ 400Hz BEFORE interpolation
-    for(int j=ML_L-1, j>0; j--){ // Shift LPF buffer
-        ecg_lpf_buf[i] = ecg_lpf_buf[i - 1];
+    for(int j=ML_L-1; j>0; j--){ // Shift LPF buffer
+        ecg_lpf_buf[j] = ecg_lpf_buf[j - 1];
     }
 
     float tempsum = 0;
     for(int i=0; i<ML_L; i++){
-        tempsum += raw_buf[0] * LPF_ML[i];
+        tempsum += raw_buf[i] * LPF_ML[i];
     }
     ecg_lpf_buf[0] = tempsum;
 
@@ -233,7 +229,7 @@ float ECG::panTompkinsDerivative() {
 
 bool ECG::splineInterpolator(float ratio){ // Desired input ratio parameter => curr/target
     static int32_t buf[4];
-    static int32_t phase = 0;
+    static float phase = 0;
     static uint8_t filled = 0;
     // Shift buf
     buf[0] = buf[1];
@@ -245,13 +241,15 @@ bool ECG::splineInterpolator(float ratio){ // Desired input ratio parameter => c
         filled++;
         return false;
     }
-    phase++; // Add phase sample count
+    phase += 1.0f; // Add phase sample count
     if(phase < ratio){ // Not time yet
         return false;
     }
 
     // Else, sample ready to be computed
-    float t = (ratio - (phase - 1.0f)); // Time offset?
+    float t = 1.0f - (phase - ratio); // Time offset?
+
+    phase -= ratio;
 
     float t2 = t*t; // t^2
     float t3 = t2*t; // t^3
@@ -262,7 +260,7 @@ bool ECG::splineInterpolator(float ratio){ // Desired input ratio parameter => c
     float result = 0.5*((2.0*p1) + (-p0+p2)*t + (2*p0-5*p1+4*p2-p3)*t2
                     + (-p0+3*p1-3*p2+p3)*t3);
 
-    ml_sample = result;
+    ml_sample = (int32_t)result;
     return true;
 
 
@@ -565,7 +563,7 @@ void ECG::detectRPeak() {
                         rr_count_nom++;
                     }
                 } else {
-                    Serial.printf("MWI threshold for missed peak wasn't high enough\n");
+                    Serial.printf("BPF threshold for missed peak wasn't high enough\n");
                     last_rr_index += avg_rr_nom;
                     missed_peak_value = 0;
                     missed_peak_index = 0;
