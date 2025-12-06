@@ -46,6 +46,12 @@ struct ecg_features {
   float hrv;
 };
 
+struct ecg_feature_packet {
+  int32_t heart_rate;
+  float hrv;
+  int32_t ptt; // Put dummy value in for PTT now
+};
+
 
     ECG(); // constructor with DRDY pin
     
@@ -63,8 +69,9 @@ struct ecg_features {
     volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
     void pushSample(int32_t);
 
-    // Make feature struct public so main code can send to connect thread to form JSON
+    bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
+    struct ecg_feature_packet ECG_feature_packet;
 
 private:
     void baselineUpdate(); // update the baseline using a moving average filter

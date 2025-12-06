@@ -56,13 +56,33 @@ const char* ntpServer = "pool.ntp.org";
 bool led_state = false;
 bool led_state2 = false;
 bool wifi_reconnect = false;
+uint32_t feature_idx = 0;
 
+struct ecg_features {
+	int32_t heart_rate;
+	float rr_interval;
+	uint32_t r_peak_time;
+	int32_t r_peak_amplitude;
+	int32_t bl_amplitude;
+	int32_t j_point_amplitude;
+	float hrv;
+};
+
+struct ecg_feature_packet {
+  int32_t heart_rate;
+  float hrv;
+  int32_t ptt; // Put dummy value in for PTT now
+};
 TaskHandle_t acqTask_h;
 TaskHandle_t procTask_h;
 TaskHandle_t connTask_h;
 QueueHandle_t xEcgQueue;
+QueueHandle_t xFeatureQueue; // comes from procTask to connectionTask
 
 
+
+
+ecg_feature_packet feature_buf[5]; // Length of 5 for now
 
 enum MAIN_STATE {INIT, READY, RUN};
 struct timing_t {
@@ -70,13 +90,6 @@ struct timing_t {
 	uint8_t min = 0;
 	uint8_t sec = 0;
 	uint16_t ms = 0;
-};
-
-struct ecg_features {
-	uint16_t rr_int;
-	uint32_t r_peak;
-	uint32_t time_peak;
-	uint32_t baseline;
 };
 
 hw_timer_t* timer = NULL;
@@ -126,7 +139,14 @@ void setup() {
 	xEcgQueue = xQueueCreate(ECG_LEN, sizeof(int32_t));
 	if(xEcgQueue == NULL){
 		// Error creating the queue
-		Serial.printf("Error creating RTOS Queue\n");
+		Serial.printf("Error creating ECG RTOS Queue\n");
+		return;
+	}
+
+	xFeatureQueue = xQueueCreate(5, sizeof(ecg_feature_packet)); // Do size of 5 for now
+	if(xEcgQueue == NULL){
+		// Error creating the queue
+		Serial.printf("Error creating ECG Feature RTOS Queue\n");
 		return;
 	}
 	xTaskCreate(process, "ProcessingTask", 10240, NULL, 5, &procTask_h);
@@ -165,7 +185,13 @@ void process(void* param){
 				myECG.update(ecgRawSample);
 			}
 			//Serial.printf("Total processing time for %d samples: %d\n", samp_count, micros()-start_time);
-
+			
+			if(myECG.feature_ready){
+				// ECG library signaled features ready, send to transmit task
+				myECG.feature_ready = false; // Let library set again
+				Serial.printf("Read feature ready, sending to connection task...\n");
+				xQueueSend(xFeatureQueue, &(myECG.ECG_feature_packet), 0);
+			}
 			#if SENDSERIAL
 				//sendSerial()
 			#endif
@@ -184,7 +210,6 @@ void acquire(void* param){
 			ADS1293::Samples ecg_data = myECG.ecg->getECGData();
 			if(ecg_data.ok){
 				xQueueSend(xEcgQueue, &(ecg_data.ch1), 0);
-				//Serial.printf("Pushing sample in acquire to xEcgQueue");
 			}
 
 		}
@@ -199,6 +224,7 @@ void connections(void* param){
 	if(WiFi.status() == WL_CONNECTED){
 		timeSync(); // Sync time
 	}
+	
 	for(;;){
 		// Check if we need to schedule any reconnections
 		if(wifi_reconnect){
@@ -218,16 +244,41 @@ void connections(void* param){
 		}
 
 		// Now check if it's time to run (or if have data)
+		// SENDING ON EVERY HEARTBEAT RIGHT NOW
+		while(xQueueReceive(xFeatureQueue, &feature_buf[feature_idx], 0) == pdTRUE){
+			// I have data from processing Task to transmit, let me put it in buffer for now
+			Serial.printf("Received feature packet from process task, adding to buffer\n");
+			
+			feature_idx = (feature_idx + 1) % 5; // Circular buffer increment
+		}
 
-
-		vTaskDelay(pdMS_TO_TICKS(500));
+		if(feature_idx % 4 == 0){
+			// full, so send latest just for testing
+			Serial.printf("Sending features...\n");
+			sendFeatures();
+		}
+		vTaskDelay(pdMS_TO_TICKS(300));
 	}
 }
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
-void sendFeatures(String body){
+void sendFeatures(){
 	// Send just ECG for now
+	// Form the JSON!
+	JsonDocument feature_json;
+	int index_to_send = (feature_idx - 1 + 5) % 5;
+	feature_json["timestamp"] = 0;
+	feature_json["heart_rate"] = feature_buf[index_to_send].heart_rate;
+	feature_json["hrv"] = feature_buf[index_to_send].hrv;
+	feature_json["ptt"] = 0; // Testing
+
+	String body;
+	serializeJson(feature_json, body);
+
+	// Serial.print("Sending json: ");
+	// Serial.println(body);
+
 	WiFiClientSecure client;
 	client.setCACert(rootCACertificate);
 	client.setTimeout(15000);
