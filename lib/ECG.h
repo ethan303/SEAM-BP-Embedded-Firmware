@@ -5,6 +5,7 @@
 #include "protocentral_ads1293.h"
 #include "pt_bpf_200hz.h"
 #include "ecg_lpf_400hz.h"
+#include "ArduinoJson.h"
 
 #define SERIAL_LENGTH 22
 #define DRDY_PIN 6
@@ -14,6 +15,7 @@
 #define MISO_PIN 37
 #define TEST_LED 11
 #define ECG_LEN 15
+#define HRV_WIN 20
 
 #define FS 400 // CHANGE HERE
 #define TS 1/FS
@@ -34,6 +36,17 @@
 class ECG {
 public:
 
+struct ecg_features {
+  int32_t heart_rate;
+  float rr_interval;
+  uint32_t r_peak_time;
+  int32_t r_peak_amplitude;
+  int32_t bl_amplitude;
+  int32_t j_point_amplitude;
+  float hrv;
+};
+
+
     ECG(); // constructor with DRDY pin
     
     void begin(); // initialize the ECG module
@@ -50,6 +63,9 @@ public:
     volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
     void pushSample(int32_t);
 
+    // Make feature struct public so main code can send to connect thread to form JSON
+    struct ecg_features ECG_Features;
+
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
@@ -58,13 +74,16 @@ private:
     // Pan-Tompkins algorithm functions
     float panTompkinsDerivative(); // 5-point derivative filter
     void ptFiltering();
-    bool getSample(int32_t&);
     void sendSerialECG(uint32_t, int32_t, int32_t, int32_t, int32_t);
     void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
-    
+    void extractFeatures(uint32_t, int);
+    void updateHRV(int32_t rr); // input is rr in ms
 
     // Interpolation and sending to ML
     bool splineInterpolator(float);
+
+    // Debug features function (dumps full windwo with extracted features marked)
+    void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
     
 // ---------- Pins ----------
@@ -101,11 +120,6 @@ private:
   uint16_t baselineCount = 0; // Count of samples for moving average
 
 
-// ---------- FIR Filter Coefficients ----------
-
-// BPF
-
-
 // --------- Window ----------
 static const uint16_t WINDOW_SIZE = 500; // Size of the sliding window
 static const uint16_t PRE_PEAK = 125; // Samples before the peak
@@ -116,8 +130,14 @@ uint16_t windowIndex = 0; // Current index in the circular buffer
 bool windowSend = false; // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE]; // Output window around detected peak
 volatile bool capturingWindow = false; // Flag to pause writes during window capture
-int32_t windowRaw[WINDOW_SIZE];
-uint32_t rawIndex = 0;
+int32_t windowPT[WINDOW_SIZE];
+uint32_t PTIndex = 0;
+
+
+// For HRV:
+int32_t hrv_buf[HRV_WIN]; // Keep larger history here
+uint32_t hrv_idx = 0;
+uint8_t hrv_count = 0;
 
 
 // ---------- Pan-Tompkins QRS Detection ----------
@@ -175,6 +195,9 @@ int32_t sum_pt = 0;
 uint16_t pt_count = 0;
 int32_t pt_sample;
 
+JsonDocument feature_doc;
+JsonDocument ml_data;
+
 
 
 // RR interval history
@@ -188,13 +211,6 @@ float avg_rr_recent = INITIAL_AVG;
 
 int missed_counter = 0;
 
-struct ecg_features {
-  float rr_interval;
-  uint32_t r_peak_time;
-  uint32_t r_peak_amplitude;
-  uint32_t bl_amplitude;
-  uint32_t j_point_amplitude;
-};
-struct ecg_features ECG_Features;
+
 };
 #endif
