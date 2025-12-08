@@ -33,13 +33,15 @@
 #define MIN_RR_SAMPLES 200/TS_PT // minimum amount of samples before searching again (200ms @ 267 Hz)
 #define SOFT_RR_SAMPLES 360/TS_PT // If RR interval detected is <= 360ms, could be a T-wave. this tracks # samples for that
 
+#define ML_WINDOW_SIZE 1250
+
 class ECG {
 public:
 
 struct ecg_features {
   int32_t heart_rate;
   float rr_interval;
-  uint32_t r_peak_time;
+  uint64_t r_peak_time;
   int32_t r_peak_amplitude;
   int32_t bl_amplitude;
   int32_t j_point_amplitude;
@@ -50,6 +52,7 @@ struct ecg_feature_packet {
   int32_t heart_rate;
   float hrv;
   int32_t ptt; // Put dummy value in for PTT now
+  uint64_t rp_time;
 };
 
 
@@ -61,7 +64,6 @@ struct ecg_feature_packet {
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
-    void capturePeakWindow();
     int32_t rawSample; // Latest raw ECG sample
 
     // Driver Object
@@ -72,6 +74,13 @@ struct ecg_feature_packet {
     bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
     struct ecg_feature_packet ECG_feature_packet;
+
+    uint64_t timestamp = 0;
+    float fractional_ms = 0;
+
+    bool led_state_ecg = false;
+
+    bool ml_send = false;
 
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
@@ -108,14 +117,17 @@ private:
     volatile int8_t fifo_head;
     volatile int8_t fifo_tail;
     volatile uint32_t fifo_size;
-    float timestamp = 0;
+    
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
   float raw_buf[BPF_SIZE]; // History buffer for FIR filter
   float ecg_lpf_buf[ML_L];
   int32_t ml_sample;
-  int32_t mlWindow[1250]; // 5 second window -> use this (find latencies) for capturePeakWindow
+  int32_t mlWindow[500]; // 5 second window -> use this (find latencies) for capturePeakWindow
+  uint32_t ml_index = 0;
+  int32_t finalMLBuffer[1250];
+  uint32_t wait_samples = 50; // Wait for enough samples to arrive
 
  
 
@@ -163,6 +175,9 @@ float mwi_buf[MWI_WINDOW_SIZE]; // Moving window integration buffer
 uint16_t mwi_index = 0;       // Index for circular MWI buffer
 float mwi_sum = 0;            // Sum for MWI (for efficiency)
 int32_t curr_integrated;
+
+int refined_peak_index; // Index of peak relative to nsamp_pt
+int ml_peak_index;
 
 int32_t marked;
 

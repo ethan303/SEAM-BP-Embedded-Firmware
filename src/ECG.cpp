@@ -10,6 +10,7 @@
 #define TEST_LED 11
 #define SENDSERIAL 1
 #define DEBUG 0
+#define SENDML 1
 
 ECG::ECG() {
     // Initialize Pan-Tompkins buffers
@@ -74,16 +75,30 @@ void ECG::begin() {
 
 void ECG::update(int32_t incomingSample) {
         rawSample = incomingSample; // Wrapper assign to class object
-        timestamp += 2; // 400Hz ts
+        fractional_ms += 2.5f;
+
+        // If we have accumulated enough for a whole millisecond(s), move it to the main int
+        if (fractional_ms >= 1.0f) {
+            uint64_t whole_ms = (uint64_t)fractional_ms;
+            timestamp += whole_ms;
+            fractional_ms -= whole_ms;
+        }
         nsamp++;
         rawSample -= 4100000;
         baselineUpdate();
         firFilter();
+        
         // Base frequency of 400Hz, interpolate to 250Hz for ML
         // Ratio of 400/250 = 1.6
         if(splineInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
             // We get interpolated sample @ 250Hz
-            //sendSerialECG(nsamp, ml_sample, ecg_lpf_buf[0], curr_integrated/100000, marked);
+            
+            mlWindow[ml_index] = ml_sample;
+            ml_index = (ml_index + 1) % ML_WINDOW_SIZE;
+            if(ml_index == 1249){
+                // Ready to send, signal ML send
+                ml_send = true;
+            }
         }
         
         // Decimate for Heart Beat detection
@@ -100,7 +115,7 @@ void ECG::update(int32_t incomingSample) {
             
             ptFiltering();
             detectRPeak();
-            //sendSerialECG(nsamp, ecg_bpf_buf[0], pt_sample, curr_integrated/100000, marked);
+            //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);
             
             
         } 
@@ -244,11 +259,6 @@ bool ECG::splineInterpolator(float ratio){ // Desired input ratio parameter => c
 
 }
 
-
-
-
-
-
 void ECG::detectRPeak() {
 // Robust peak detection state machine
     switch(peak_state){
@@ -360,7 +370,8 @@ void ECG::detectRPeak() {
                 //Serial.printf("Final bpf offset index: %d\n",  max_bpf_index);
                 if(fabsf(curr_peak_bpf) >= threshold_f1){
                     // Second BPF buffer affirms QRS peak based on threshold
-                    int refined_peak_index = (nsamp_pt-1) - max_bpf_index; // For rr calculation
+                    refined_peak_index = (nsamp_pt-1) - max_bpf_index; // For rr calculation
+                    
                     int total_offset_slope = (offset_max + (MWI_WINDOW_SIZE-1)/2);
                     float curr_max_slope = ecg_sq_buf[total_offset_slope];
                     int search_window_slope = 10;
@@ -546,6 +557,7 @@ void ECG::detectRPeak() {
                         rr_count_nom++;
 
                         // Extract features
+                        // Signal here to wait a bit longer for ML data 125 samples after to be populated
                         extractFeatures(max_bpf_missed_index, curr_missed_rr);
                     }
                 } else {
@@ -591,7 +603,8 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
         }
     }
     // final_peak_idx now has final index in "RAW" (400Hz LPF buffer)
-    int time_diff = (bpf_peak_index - final_peak_idx); // Time difference between peaks due to filt latency
+    int time_diff = (bpf_peak_index - final_peak_idx)*2; // Time difference between peaks due to filt latency (convert to ms)
+    // ^ timestamp is relative to 400Hz signal and is incremented
 
     // Baseline calculation - back up 70 ms to be in center of baseline area
     int32_t backup_n = 12;
@@ -624,29 +637,33 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
     // Populate features
     ECG_Features.bl_amplitude = (int32_t)(tempsum / backup_n);
     ECG_Features.r_peak_amplitude = max_val - ECG_Features.bl_amplitude;
-    //ECG_Features.r_peak_time = current_time - time_diff/1000; Will work on this
+    ECG_Features.r_peak_time = timestamp - time_diff;
     ECG_Features.rr_interval = rr_int*5; // In ms
     ECG_Features.heart_rate = 60000.0f/ECG_Features.rr_interval;
     ECG_Features.j_point_amplitude = windowPT[j_idx] - ECG_Features.bl_amplitude;
     updateHRV(ECG_Features.rr_interval);
 
-    // Serial.printf("ECG Feature Dump\n");
-    // Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
+    Serial.printf("ECG Feature Dump\n");
+    Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
+    digitalWrite(LED_BUILTIN, !led_state_ecg);
+    led_state_ecg = !led_state_ecg;
     // Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
     // Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
+    // Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
     // Serial.printf("J Point Amplitude: %d\n", ECG_Features.j_point_amplitude); // Will add R peak time whenever backend ppl tell me what time format to use...
     // Serial.printf("Heart Rate Variability: %.2f\n", ECG_Features.hrv);
     // Serial.printf("\n\n");
     // Form feature packet (would be normal feature struct, but features only needs subset)
     ECG_feature_packet.heart_rate = (60000.0f/ECG_Features.rr_interval);
     ECG_feature_packet.hrv = ECG_Features.hrv;
-    ECG_feature_packet.ptt = 0; // Just set to 0 for now
+    ECG_feature_packet.rp_time = ECG_Features.r_peak_time;
+    
     feature_ready = true;
-    if(oneshot && num_rr % 5 == 0){ // Get like 5th rr interval once it's settled and got going
+     // Capture the 250Hz interpolated signal
+    if(num_rr % 5 == 0){ // Get like 5th rr interval once it's settled and got going
         oneshot = false;
-        //printDebugFeatures(final_peak_idx, j_idx, backup_idx, ECG_Features.bl_amplitude); // Marks final peak, jpoint, and baseline middle idx
+       // printDebugFeatures(bpf_peak_index, j_idx, backup_idx, ECG_Features.bl_amplitude); // Marks final peak, jpoint, and baseline middle idx
     }
-   
 }
 
 void ECG::updateHRV(int32_t rr_int_ms){
@@ -689,8 +706,41 @@ void ECG::printDebugFeatures(int32_t r_idx, int32_t j_idx, int32_t bl_idx, int32
     // The "Head" of the circular buffer is PTIndex.
     // So Oldest = PTIndex. Newest = PTIndex - 1.
 
-    int samples_before = 60;
-    int samples_after = 40;
+    #if SENDML
+    // Make sure that r_idx parameter is bpf_peak_index
+    uint32_t bpf_filt_latency = (BPF_SIZE-1)/2;
+    int32_t est_ml_peak_idx = r_idx + bpf_filt_latency;
+    Serial.printf("est ml peak idx: %d\n", est_ml_peak_idx);
+    int search_window = 10; // search 5 samples each side
+    int max_ml_index = (ml_index - (int32_t)(est_ml_peak_idx*1.25) - 1 + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
+    int curr_ml_peak = mlWindow[max_ml_index]; // Guess this first
+    //curr_peak should be max, but let's search around just to make sure
+    for(uint32_t i=-search_window; i<=search_window; i++){
+        int curr = (max_ml_index + i + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
+        if(fabsf(mlWindow[curr]) > curr_ml_peak) {
+            curr_ml_peak = mlWindow[curr];
+            max_ml_index = curr;
+        }
+    }
+
+    // Serial.printf("Max ML peak index: %d\n", max_ml_index);
+    // Serial.printf("Max BPF peak index: %d\n", r_idx);
+
+    for(int i=-125; i<=125; i++){
+        int idx = (max_ml_index + i + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
+        int32_t signal = mlWindow[idx];
+        int32_t marker = 0;
+        if(idx == max_ml_index){
+            marker = 5000;
+        }
+        //sendSerialECG(0, signal, marker, 0, 0);
+        //delay(4);
+    }
+
+
+    #else
+    int samples_before = 125;
+    int samples_after = 125;
 
     int total_print_len = samples_before + samples_after;
     int start_print_idx = (r_idx - samples_before + WINDOW_SIZE) % WINDOW_SIZE;
@@ -714,47 +764,8 @@ void ECG::printDebugFeatures(int32_t r_idx, int32_t j_idx, int32_t bl_idx, int32
         }
         //sendSerialECG(0, signal, marker, 0, 0);
     }
-}
-
-void ECG::capturePeakWindow() {
-    if (windowSend) return;  // prevent overlap
-
-     capturingWindow = true;    // pause new writes during copy
-
-    // DEBUGGING ----------------------------------
-    Serial.println("[DEBUG] Capturing 250-sample window...");
-    // --------------------------------------------
-
-    // Get index of the last valid sample (the current sample at peak)
-    int32_t peakIndex = (int32_t)(windowIndex - 1);
-    if (peakIndex < 0) peakIndex += WINDOW_SIZE;
+    #endif
     
-    // DEBUGGING ----------------------------------
-    Serial.print("[DEBUG] Peak Index in Circular Buffer: ");
-    Serial.println(peakIndex);
-    // --------------------------------------------
-
-    // Fill the window around the detected peak
-    for (uint16_t i = 0; i < WINDOW_SIZE; i++) {
-        int32_t offset = i - PRE_PEAK;  // negative before, positive after
-        int32_t idx = peakIndex + offset;
-
-        // Wrap around the circular buffer
-        if (idx < 0) idx += WINDOW_SIZE;
-        else if (idx >= WINDOW_SIZE) idx -= WINDOW_SIZE;
-
-        peakWindow[i] = windowBuffer[idx];
-    }
-
-    // DEBUGGING ----------------------------------
-    Serial.print("[DEBUG] Center sample (index ");
-    Serial.print(PRE_PEAK);
-    Serial.print("): ");
-    Serial.println(peakWindow[PRE_PEAK], 4);
-    // --------------------------------------------
-
-    capturingWindow = false;    // resume writes
-    windowSend = true;
 }
 
 
