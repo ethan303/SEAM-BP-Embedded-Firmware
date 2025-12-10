@@ -7,69 +7,94 @@
 
 #define DEBUG 1
 
+// ============================================================================
+// STRUCTURES AND CONSTANTS
+// ============================================================================
+
 // PPG Features structure (filled when peak is detected) - must be defined before class
 struct PPG_Features {
-    float timeOfPeak_ms;              // Time of peak (ms)
-    float timeOfMaxDerivative_ms;     // Time of max derivative (ms)
-    float maxSlopeValue;               // Maximum derivative value
-    float pulseWidth_ms;               // Pulse width (ms)
-    float pulseHeight;                 // Pulse height (amplitude)
-    float dicroticNotchTime_ms;        // Time of dicrotic notch (ms)
-    float dicroticNotchValue;          // Amplitude of dicrotic notch
-    bool valid;                        // True if all features are valid
+    int32_t ppg_hr;      // ppg heart rate (BPM)
+    uint64_t ppg_rr_int;    // ppg RR interval (ms)
+    uint64_t pulse_st;   // pulse start time (ms)
+    uint64_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope time
+    uint64_t pulse_endt; // pulse end time (ms)
+    uint64_t pulse_height;  // Amplitude from start to peak
+    uint64_t pulse_width;   // Width from start to end (ms)
+    float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
-#define MIN_ZERO_CROSSING_INTERVAL 100  // Minimum interval between zero crossings (samples)
-#define MIN_PEAK_INTERVAL_SAMPLES 60   // Minimum interval between peaks (samples)
-#define MIN_PREV_DERIVATIVE_VALUE 1.0  // Minimum derivative value before peak
-#define MIN_DERIVATIVE_DIFF 20.0      // Maximum difference in derivative values around peak
+
+// Peak detection constants
+#define MIN_PEAK_INTERVAL_SAMPLES 100   // Minimum interval between peaks (samples)
+
+// ============================================================================
+// CLASS DECLARATION
+// ============================================================================
 
 class PPG {
 public:
-
-    PPG(); // constructor
+    // Constructor
+    PPG();
     
+    // Initialization
     void begin();                           // initialize the PPG module
+    
+    // Main update loop
     void update();                          // update the PPG data
-    float getFilteredSample();              // get the latest filtered PPG sample
-    uint16_t getInterval();                 // get the latest interval
-    bool peakDetected();                    // Flag if a new peak is detected
+    
+    // Window capture functions
     bool getPeakWindow(float* buffer);      // Copy the peak window to provided buffer
     void capturePeakWindow();
-    
-    // Getter for PPG features
-    struct PPG_Features getFeatures();      // Get current PPG features
+
+    void sendWindow();
     
     // Driver wrappers
     uint16_t checkSamples();
     bool empty();
     void readSample();
+    void max17048();
+
+    float currentBatteryPercent = 0.0;
+    float lastBatteryPercent = 0.0;
+    // Public variables
+  bool fullWindowReady;     // public so main can access
+  void sendfiltSamp();
 
 private:
 
+uint32_t lastWindowTime = 0;
+const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
+    // Filter functions
     void hpfFilter();                       // apply high-pass FIR filter to the raw sample
     void lpfFilter();                       // apply low-pass FIR filter to the HPF output
+    
+    // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
-    void detectDicroticNotch();             // detect dicrotic notch in the filtered signal
-    void extractPPGFeatures();              // extract all PPG features when peak detected
-    void sendSerial(uint32_t timestamp, int32_t ppg1);
+    void sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDiff, int32_t testPeak, int32_t testEnd);
     uint8_t msg[SERIAL_LENGTH];
         
+    uint32_t filtIndex;
 
 // ---------- Driver Object ----------
     MAX86174* ppg_sensor;
 
-// ---------- Sampling / timing ----------
+    HardwareSerial ppgUART;
+    
+    // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
    const uint16_t fs = 250;                 // Sampling frequency in Hz
    const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms
    const uint16_t numCoefficients = 72;     // Number of FIR filter coefficients
    static const uint16_t NA = 3;
-   uint32_t maxDiff;                           // Peak variable for showing on debugging plots
-   uint32_t peak;
+   float maxDiff;                         // Peak variable for showing on debugging plots
+   
+   
+   uint32_t testMaxDiff;                     // debugging variable - visualize middle of slope
+   uint32_t testPeak;                        // debugging variable - visualize start of slope
+   uint32_t testEnd;                         // debugging variable - visualize end of slope
 
 // ---------- Raw / filtered signals ----------
   ppg_sample raw_sample;
-  uint32_t sample_timestamp = 0;
+  uint64_t sample_timestamp = 0;
   float history[72];                        // History buffer for HPF (raw input samples)
   float hpfHistory[72];                     // History buffer for LPF (HPF output samples)
   float hpfOutput[72];                      // High-pass filtered output buffer
@@ -120,95 +145,81 @@ float HP_B[72] = {
     0.01341750651131,  0.01292886029757,  0.01249200467444,  0.01206059077225,
     0.01170144070933,  0.01132552876764,   0.0110136857528,  0.01070802045656,
     0.01044874331632,  0.01018534549182, 0.009966904299866,   0.2540151927947
-}; // HPF: Sampling freq = 250 Hz, Fstop = 0.1 Hz, Fpass = 0.5 Hz
+};  // HPF: Sampling freq = 250 Hz, Fstop = 0.1 Hz, Fpass = 0.5 Hz
 
-
-// --------- Window ----------
-static const uint16_t WINDOW_SIZE = 250;      // Size of the sliding window
-static const uint16_t PRE_PEAK = 125;         // Samples before the peak
-static const uint16_t POST_PEAK = 124;        // Samples after the peak
+    // ---------- Window Buffers ----------
+static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
+static const uint16_t PRE_PEAK = 62;         // Samples before the peak
 
 float windowBuffer[WINDOW_SIZE];              // Circular buffer for the sliding window
 uint16_t windowIndex = 0;                     // Current index in the circular buffer
 bool windowSend = false;                      // Flag to indicate if window is ready to send
 float peakWindow[WINDOW_SIZE];                // Output window around detected peak
 volatile bool capturingWindow = false;        // Flag to pause writes during window capture
+float fiveSecWindow[1250];                    // Full 5 second window buffer
+uint16_t fiveSecIndex;                        // current index in 5 second buffer                    
 
-// last processed information
-//uint32_t lastZeroCrossingIndex = 0;           // Index of the last zero crossing
-uint32_t lastPeakIndex = 0;                   // Index of the last detected peak
-
-// current tracked information
-float    currentPeakValue = 0.0;              // Value of the current peak being evaluated
-uint32_t currentPeakIndex = 0;                // Index of the current peak being evaluated
-
-// circular buffer to store previous peak timestamps
-static const uint8_t MAX_PEAKS_BUFFER = 50;   // Size of the peak buffer
-uint32_t peakIndices[MAX_PEAKS_BUFFER];       // Buffer to store indicies of detected peaks
-float peakValues[MAX_PEAKS_BUFFER];           // Buffer to store values of detected peaks
-uint32_t numPeaks = 0;                        // Number of peaks stored in the buffer
-
-static const uint8_t MAX_SLOPE_BUFFER = 10;   // Size of the max slope buffer
-uint32_t slopeIndices[MAX_SLOPE_BUFFER];      // Buffer to store indicies of detected maximum slopes
-float slopeValues[MAX_SLOPE_BUFFER];          // Buffer to store slope values at detected maximum slopes
-uint32_t numSlopes = 0;                       // Number of slopes stored in the buffer
-
-// Zero crossing tracking (circular buffer)
-// At 250 Hz, 5 seconds = 1250 samples. With min interval of 60 samples between crossings,
-// we can have up to ~20 crossings in 5 seconds. Using 50 for safety margin.
-//static const uint8_t MAX_ZERO_CROSSINGS = 50;  // Size of zero crossing buffer (circular)
-//uint32_t zeroCrossingIndices[MAX_ZERO_CROSSINGS];  // Buffer to store zero crossing indices
-//uint32_t zeroCrossingTimestamps[MAX_ZERO_CROSSINGS]; // Buffer to store zero crossing timestamps
-//uint8_t zeroCrossingWriteIndex = 0;            // Write index for circular buffer
-//uint8_t numZeroCrossings = 0;                 // Number of zero crossings in buffer
-//uint32_t lastProcessedZeroCrossing = 0;       // Last zero crossing index that was processed for dicrotic notch
-
-// History buffers for feature extraction (circular buffers)
-static const uint16_t HISTORY_BUFFER_SIZE = 1250;  // Store last 5 seconds (1250 samples at 250 Hz) for feature extraction
-float filteredHistory[HISTORY_BUFFER_SIZE];       // Circular buffer for filtered samples
-float derivativeHistory[HISTORY_BUFFER_SIZE];     // Circular buffer for derivatives
-uint32_t historyTimestamps[HISTORY_BUFFER_SIZE];  // Circular buffer for timestamps
+    // ---------- History Buffers (Circular) ----------
+    static const uint16_t HISTORY_BUFFER_SIZE = 1250;  // Store last 5 seconds (1250 samples at 250 Hz)
+    float filteredHistory[HISTORY_BUFFER_SIZE];        // Circular buffer for filtered samples
+    float derivativeHistory[HISTORY_BUFFER_SIZE];      // Circular buffer for derivatives
+    uint64_t historyTimestamps[HISTORY_BUFFER_SIZE];    // Circular buffer for timestamps
 uint16_t historyWriteIndex = 0;                   // Write index for history buffer
 bool historyInitialized = false;                   // Flag when history buffer is full
 
-// Dicrotic notch detection
-static const uint16_t DICROTIC_NOTCH_SEARCH_BEFORE = 20;  // Search this many samples before zero crossing
-static const uint16_t DICROTIC_NOTCH_SEARCH_WINDOW = 15;  // Search window size
-float dicroticNotchValue = 0.0;                  // Value of detected dicrotic notch
-uint32_t dicroticNotchTime = 0;                  // Time of detected dicrotic notch
-bool dicroticNotchDetected = false;              // Flag if dicrotic notch detected
+    
 
-PPG_Features currentFeatures;         // Current PPG features (updated when peak detected)
+    // ---------- Peak Detection State Machine ----------
+    enum ProcStateECG { 
+        INIT_PPG, 
+    SEARCH_PEAK_PPG, 
+        PEAK_CANDIDATE_PPG 
+    } procState;
 
-
-
-
-// ---------- R-peak detection ----------
-enum ProcStateECG { INIT_PPG, 
-    SEARCH_PPG, 
-    MAXSLOPE_CANDIDATE_PPG,
-    PEAK_CANDIDATE_PPG } procState;
-
+    // ---------- Peak Detection Variables ----------
     int32_t candidatePulseWidth;
     float currentMaxDiff;                     // current most negative derivative
     uint32_t indMaxDiff;                      // index of current most negative derivative
     uint32_t lastindMaxDiff;                  // index of last most negative derivative
-    uint32_t currentMaxSlopeIndex = 0;        // index of current maximum negative slope
-    float currentMaxSlopeValue = 0;           // value of current maximum negative slope
-    uint16_t RRinterval;                      // latest RR interval in ms
-    const uint16_t MIN_RR_INTERVAL_MS = 500;  // Minimum RR interval (120 BPM)
-    const uint16_t MAX_RR_INTERVAL_MS = 1500; // Maximum RR interval (40 BPM)
-    uint32_t t_pulse_start;                   // time of pulse start
-    uint32_t t_pulse_mid;                     // time of pulse midpoint (maximum derivative)
-    uint32_t t_pulse_end;                     // time of pulse end 
-    int32_t pulse_height;                     // height of the detected pulse
-    int32_t pulse_width;                      // width of the detected pulse
+    float currentMaxSlopeVal;                 // value at maximum slope
     bool heartbeat;                           // flag for heartbeat detection
-    const float PPG_DER_THRESHOLD = -150;     // derivative threshold for peak detection
+    float PPG_DER_THRESHOLD = -150;           // derivative threshold for peak detection
+
+    // Slope tracking buffer
+    static const uint8_t MAX_SLOPE_BUFFER = 10;   // Size of the max slope buffer
+    uint32_t slopeIndices[MAX_SLOPE_BUFFER];      // Buffer to store indices of detected maximum slopes
+    float slopeValues[MAX_SLOPE_BUFFER];          // Buffer to store slope values at detected maximum slopes
+    uint32_t numSlopes = 0;                       // Number of slopes stored in the buffer
+
+    // ---------- Pulse Tracking Variables ----------
+    // Zero crossing indices
+    uint32_t preZeroCrossInd = 0;             // Pre-zero crossing index (pulse start)
+    uint32_t postZeroCrossInd = 0;            // Post-zero crossing index (pulse end)
+    float pulseStartVal;                      // Value at pulse start
     
-    // Previous peak information for baseline calculation
-    uint32_t prevPeakIndex = 0;               // Index of previous peak
-    uint32_t prevPeakTime = 0;                // Time of previous peak
-    float prevBaseline = 0.0;                  // Baseline from previous peak
+    // Pulse start/end buffers
+    static const uint8_t MAX_ZERO_CROSSINGS = 50;  // Size of zero crossing buffer (circular)
+    uint64_t pulseStartIndices[MAX_ZERO_CROSSINGS];  // Buffer to store zero crossing indices
+    uint64_t pulseStartValues[MAX_ZERO_CROSSINGS];   // Buffer to store zero crossing timestamps
+    uint64_t pulseEndIndices[MAX_ZERO_CROSSINGS];    // Buffer to store zero crossing indices
+    uint64_t pulseEndValues[MAX_ZERO_CROSSINGS];     // Buffer to store zero crossing timestamps 
+    uint8_t numPulseStarts = 0;                  // Number of zero crossings in buffer
+    uint8_t numPulseEnds = 0;                    // Number of zero crossings in buffer
+
+
+    static const uint8_t MAX_FEATURE_BUFFER = 5; // Example size
+    uint64_t pulseWidths[MAX_FEATURE_BUFFER];
+    uint64_t pulseHeights[MAX_FEATURE_BUFFER];
+    uint64_t pulseMid[MAX_FEATURE_BUFFER];
+    uint64_t rrIntervals[MAX_FEATURE_BUFFER];
+    uint8_t featureWriteIndex = 0; // The index for writing new features
+    uint8_t numFeatures = 0;   
+    
+    void sendFeatures();
+
+    // Current features
+    PPG_Features currentFeatures;             // Current PPG features (updated when peak detected)
+    uint64_t lastPulseStartTime = 0;         // last pulse start time
 };
+
 #endif
