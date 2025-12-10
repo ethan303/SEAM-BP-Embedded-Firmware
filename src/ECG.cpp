@@ -647,12 +647,12 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
     Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
     digitalWrite(LED_BUILTIN, !led_state_ecg);
     led_state_ecg = !led_state_ecg;
-    // Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
-    // Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
-    // Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
-    // Serial.printf("J Point Amplitude: %d\n", ECG_Features.j_point_amplitude); // Will add R peak time whenever backend ppl tell me what time format to use...
-    // Serial.printf("Heart Rate Variability: %.2f\n", ECG_Features.hrv);
-    // Serial.printf("\n\n");
+    Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
+    Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
+    Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
+    Serial.printf("J Point Amplitude: %d\n", ECG_Features.j_point_amplitude); // Will add R peak time whenever backend ppl tell me what time format to use...
+    Serial.printf("Heart Rate Variability: %.2f\n", ECG_Features.hrv);
+    Serial.printf("\n\n");
     // Form feature packet (would be normal feature struct, but features only needs subset)
     ECG_feature_packet.heart_rate = (60000.0f/ECG_Features.rr_interval);
     ECG_feature_packet.hrv = ECG_Features.hrv;

@@ -82,6 +82,8 @@ struct ecg_feature_packet {
 
     bool ml_send = false;
 
+     int32_t ml_sample;
+
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
@@ -123,7 +125,6 @@ private:
 // ---------- Raw / filtered signals ----------
   float raw_buf[BPF_SIZE]; // History buffer for FIR filter
   float ecg_lpf_buf[ML_L];
-  int32_t ml_sample;
   int32_t mlWindow[500]; // 5 second window -> use this (find latencies) for capturePeakWindow
   uint32_t ml_index = 0;
   int32_t finalMLBuffer[1250];

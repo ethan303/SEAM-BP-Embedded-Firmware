@@ -78,7 +78,7 @@ faIPqvH4Xc7D48uV03V+S6nufjPqTwlGR0kJdLEuFTEFWrM0FQ==
 
 
 const char* feature_endpoint = "https://seambp-post-vitals-n5tnnlmoxq-uc.a.run.app";
-
+#define PRINTSERIAL 1
 #define SCK_PIN 36
 #define MOSI_PIN 35
 #define MISO_PIN 37
@@ -142,6 +142,8 @@ QueueHandle_t xFeatureQueue; // comes from procTask to connectionTask
 QueueHandle_t xECGMLQueue;
 QueueHandle_t xPPGMLQueue;
 QueueHandle_t xPPGQueue;
+void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked);
+uint8_t msg[SERIAL_LENGTH];
 
 const char* ml_endpoint =
     "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp";
@@ -192,55 +194,7 @@ void setup() {
 	ppgUart.setRxBufferSize(16384);
 	ppgUart.begin(460800, SERIAL_8N1, RXPIN, TXPIN);
 	delay(5000);
-	Serial.println("Starting synchronization with PPG controller\n");
 
-	wifiInit();
-	if(WiFi.status() == WL_CONNECTED){
-		timeSync();
-	}
-
-	// --- STEP 1: Handshake ---
-    bool synced = false;
-    char rec = 0;
-	Serial.printf("Sending r command for synchronization...\n");
-    
-    while (!synced) {
-        
-        // 1. Send Request
-        ppgUart.print('r'); 
-        
-        // 2. Listen for Ack ('a')
-        // Wait up to 100ms for response
-        unsigned long start_wait = millis();
-        while(millis() - start_wait < 100) {
-            if (ppgUart.available()) {
-				Serial.printf("Reading a command for synchronization\n");
-                rec = ppgUart.read();
-                if (rec == 'a') {
-                    synced = true;
-                    break;
-                }
-            }
-        }
-    }
-
-	if(!synced) {
-		Serial.println("Error: PPG Sync Failed!");
-	} else {
-		Serial.println("PPG Sync Successful!");
-		while(ppgUart.available()) ppgUart.read(); // Drain buffer
-        // Send time with newline terminator
-		time_t now;
-		time(&now);
-		current_time = (uint64_t)now * 1000; 
-
-		// Send the FRESH time
-		ppgUart.printf("%llu\n", current_time); 
-		Serial.printf("Sent Timestamp: %llu\n", current_time);
-		
-		// Set ECG to the FRESH time
-		myECG.timestamp = current_time;
-	}
 	
 	delay(1000);
 	Serial.println("SEAM-BP device online, initializing peripherals...");
@@ -264,10 +218,10 @@ void setup() {
 	xPPGMLQueue = xQueueCreate(1, sizeof(float*)); // Do size of 5 for now
 
 	xFeatureQueue = xQueueCreate(5, sizeof(feature_packet)); // Do size of 5 for now
-	xTaskCreate(connections, "ConnectionTask", 16000, NULL, 5,  &connTask_h); // Go ahead and start connecting/syncing
-	xTaskCreate(process, "ProcessingTask", 10240, NULL, 5, &procTask_h);
+	//xTaskCreate(connections, "ConnectionTask", 16000, NULL, 5,  &connTask_h); // Go ahead and start connecting/syncing
+	xTaskCreate(process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
 	xTaskCreate(ecgAcquire, "ECGAcquireTask", 4000, NULL, 20, &ecgAcqTask_h);
-	xTaskCreate(ppgAcquire, "PPGAcquireTask", 12000, NULL, 5, &ppgAcqTask_h);
+	//xTaskCreate(ppgAcquire, "PPGAcquireTask", 12000, NULL, 5, &ppgAcqTask_h);
 	
 	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
 
@@ -281,41 +235,49 @@ void setup() {
   
 }
 
+ int32_t ecgRawSample;
+    // Initialize ppg_sample outside the loop so it "remembers" the last value
+    // (Sample-and-Hold behavior)
+    float ppg_sample = 0.0; 
 void process(void* param){
-	int32_t ecgRawSample;
-	uint32_t start_time;
-	uint16_t samp_count = 0;
-	for(;;){ // Inf loop
-		// Get samples from PPG & ECG FIFO
-			#if DEBUG
-				Serial.printf("[DEBUG] Updating ECG & PPG\n");
-			#endif
-			check_data = false;
-			start_time = micros();
-			samp_count = 0;
-			while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ // Wrapping ECG updates using main code RTOS queue
-				// Serial.printf("Receiving sample in process from xEcgQueue");
-				samp_count++;
-				//Serial.printf("Sample count in process task: %d\n", samp_count);
-				myECG.update(ecgRawSample);
-			}
-			//Serial.printf("Total processing time for %d samples: %d\n", samp_count, micros()-start_time);
+   
+    
+    for(;;){ 
+        
+        // Check if new PPG data exists. If so, update our "current" value.
+        // We do this OUTSIDE the ECG loop so we don't block high-speed ECG processing.
+        if(ppgUart.available() > 0){ 
+            // parseFloat will read the next number. 
+            // If multiple samples arrived, this loop ensures we get the latest one.
+            float new_val = ppgUart.parseFloat();
 			
-			if(myECG.feature_ready){
-				// ECG library signaled features ready, send to transmit task
-				myECG.feature_ready = false; // Let library set again
-				//Serial.printf("Read feature ready, sending to connection task...\n");
-				xQueueSend(xFeatureQueue, &(myECG.ECG_feature_packet), 0);
-			}
+            // Optional: Basic filter to ignore 0.0 or garbage if needed
+            if(new_val != 0.0) {
+                ppg_sample = new_val;
+            }
+        }
 
-			if(myECG.ml_send){
-				myECG.ml_send = false;
-				xQueueSend(xECGMLQueue, &ml_ecg_buf, 0);
-			}
+        // Drain the queue of all ECG samples that arrived during the last 20ms
+        while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ 
+            
+            myECG.update(ecgRawSample);
 
-		vTaskDelay(pdMS_TO_TICKS(20)); // 20 ms poll
-		
-	}
+            #if PRINTSERIAL
+                // Send Every ECG sample. 
+                // We pair it with the 'ppg_sample', which holds the LATEST valid PPG reading.
+                //sendSerialECG(myECG.timestamp, myECG.ml_sample, (int32_t)ppg_sample, 0, 0);
+            #endif
+        }
+
+        #if GETFEATURES
+        if(myECG.feature_ready){
+            myECG.feature_ready = false; 
+            xQueueSend(xFeatureQueue, &(myECG.ECG_feature_packet), 0);
+        }
+        #endif
+
+        vTaskDelay(pdMS_TO_TICKS(15)); // Wait 20ms before next batch
+    }
 }
 
 void ecgAcquire(void* param){
@@ -332,6 +294,46 @@ void ecgAcquire(void* param){
 	}
 }
 
+void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked){
+  msg[0] = 0x55; // Header
+
+  msg[1] = (uint8_t)(timestamp & 0xFF);
+  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
+  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
+  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
+
+  msg[5] = (uint8_t)(bpf_filt & 0xFF);
+  msg[6] = (uint8_t)((bpf_filt >> 8) & 0xFF);
+  msg[7] = (uint8_t)((bpf_filt >> 16) & 0xFF);
+  msg[8] = (uint8_t)((bpf_filt >> 24) & 0xFF);
+
+  msg[9] = (uint8_t)(raw & 0xFF);
+  msg[10] = (uint8_t)((raw >> 8) & 0xFF);
+  msg[11] = (uint8_t)((raw >> 16) & 0xFF);
+  msg[12] = (uint8_t)((raw >> 24) & 0xFF);
+
+  msg[13] = (uint8_t)(integrated & 0xFF);
+  msg[14] = (uint8_t)((integrated >> 8) & 0xFF);
+  msg[15] = (uint8_t)((integrated >> 16) & 0xFF);
+  msg[16] = (uint8_t)((integrated >> 24) & 0xFF);
+
+  msg[17] = (uint8_t)(marked & 0xFF);
+  msg[18] = (uint8_t)((marked >> 8) & 0xFF);
+  msg[19] = (uint8_t)((marked >> 16) & 0xFF);
+  msg[20] = (uint8_t)((marked >> 24) & 0xFF);
+
+
+  msg[SERIAL_LENGTH-1] = msg[1];
+  for(int i=2; i<SERIAL_LENGTH-1; i++){
+    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
+  }
+
+  Serial.write(msg, SERIAL_LENGTH);
+
+  Serial.flush();
+
+}
+
 void ppgAcquire(void* param){
     enum ParseState {
         STATE_SEARCH_HEADER,
@@ -342,89 +344,77 @@ void ppgAcquire(void* param){
     
     char rxBuffer[100]; 
     int rxIndex = 0;
-    int winSampleCount = 0; // Track how many window samples we've received
+    int winSampleCount = 0; 
+
+    // --- NEW: Processing Budget ---
+    const int MAX_BYTES_PER_TICK = 32; // Only process 32 bytes per task switch
+    int bytesProcessed = 0;
 
     for(;;){
-        // Drain UART Buffer
-        while(ppgUart.available() > 0){
-            char c = ppgUart.read();
+        bytesProcessed = 0; // Reset budget
 
-            // Check if this is a battery update (Outside state machine for safety)
+        // Loop only while we have budget AND data
+        while(ppgUart.available() > 0 && bytesProcessed < MAX_BYTES_PER_TICK){
+            
+            char c = ppgUart.read();
+            bytesProcessed++; // Deduct from budget
+
+            // --- Existing State Machine Logic ---
             if(c == 'B'){
                 bat_lvl = ppgUart.parseFloat();
-                Serial.printf("Received battery update: %.2f\n", bat_lvl);
-                continue; // Skip state machine for this char
+                continue; 
             }
 
             switch(ppg_state){
-                // --- 1. SEARCH FOR HEADER ---
                 case STATE_SEARCH_HEADER:
                     if(c == 'F'){
-                        ppg_state = STATE_READ_LINE; // Go to Feature Mode
+                        ppg_state = STATE_READ_LINE;
                         rxIndex = 0;
                     }
                     else if(c == 'W'){
-                        ppg_state = STATE_READ_WINDOW; // Go to Window Mode
+                        ppg_state = STATE_READ_WINDOW; 
                         winSampleCount = 0;
                         rxIndex = 0;
-                        // Serial.println("Rx: Start Window");
                     }
                 break;
 
-                // --- 2. READ FEATURE LINE ('F') ---
                 case STATE_READ_LINE:
                     if(c == '\n'){
                         rxBuffer[rxIndex] = 0; 
-                        
-                        unsigned long long pw, ph, rr_int, ps_t, pm_t, pe_t;
+                        // ... (Your sscanf logic remains here) ...
+                        // If logic is heavy, consider yielding here too
+                         unsigned long long pw, ph, rr_int, ps_t, pm_t, pe_t;
                         int items = sscanf(rxBuffer, "%llu, %llu, %llu, %llu, %llu, %llu", 
                                            &pw, &ph, &rr_int, &ps_t, &pm_t, &pe_t);
-
                         if(items == 6){
-                            Serial.printf("Parsed Features: %llu | %llu\n", pw, ps_t);
-                            
-                            ppg_features.pw = pw;
-                            ppg_features.ph = ph;
-                            ppg_features.rr_interval = rr_int;
-                            ppg_features.ps_t = ps_t;
-                            ppg_features.pm_t = pm_t;
-                            ppg_features.pe_t = pe_t;
-
+                            ppg_features.pw = pw; ppg_features.ph = ph;
+                            ppg_features.rr_interval = rr_int; ppg_features.ps_t = ps_t;
+                            ppg_features.pm_t = pm_t; ppg_features.pe_t = pe_t;
                             xQueueSend(xPPGQueue, &ppg_features, 0);
                             ppg_state = STATE_SEARCH_HEADER;
                         }
+                        rxIndex = 0;
                     } else {
                         if(rxIndex < 99 && (c != 'F')) rxBuffer[rxIndex++] = c;
-                        else if(rxIndex >= 99) ppg_state = STATE_SEARCH_HEADER; // Overflow protection
+                        else if(rxIndex >= 99) ppg_state = STATE_SEARCH_HEADER;
                     }
                 break;
                 
-                // --- 3. READ WINDOW DATA ('W') ---
                 case STATE_READ_WINDOW:
                     if(c == '\n'){
-                        rxBuffer[rxIndex] = 0; // Terminate string
-                        
-                        // Parse float (much faster than sscanf for single value)
+                        rxBuffer[rxIndex] = 0; 
                         if (winSampleCount < PPG_WIN_LEN) {
                             ppg_window_buffer[winSampleCount] = atof(rxBuffer);
                             winSampleCount++;
                         }
-
-                        rxIndex = 0; // Reset for next line
-
-                        // Check if we are done
+                        rxIndex = 0; 
                         if (winSampleCount >= PPG_WIN_LEN) {
-                            Serial.printf("Rx: Window Complete (%d samples)\n", winSampleCount);
-                            ppg_window_ready = true; // Signal main task if needed
-                            
-                            // Send pointer to buffer base address
+                            ppg_window_ready = true; 
                             xQueueSend(xPPGMLQueue, &ppg_window_buffer, 0); 
-                            
                             ppg_state = STATE_SEARCH_HEADER;
                         }
                     } 
                     else {
-                        // Only buffer valid number characters to be safe
                         if ((c >= '0' && c <= '9') || c == '.' || c == '-') {
                             if (rxIndex < 30) rxBuffer[rxIndex++] = c;
                         }
@@ -432,178 +422,106 @@ void ppgAcquire(void* param){
                 break;
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(20)); // Check frequently (5ms) to empty FIFO
+        
+        // --- CRITICAL: Yield immediately ---
+        // If we ran out of budget, yield to let ECG run. 
+        // If buffer was empty, wait 5ms.
+        if (ppgUart.available() > 0) {
+            vTaskDelay(1); // Minimal yield (1 tick) to switch context back to ECG
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(5)); // Buffer empty, sleep longer
+        }
     }
 }
 
-void connections(void* param){
-	uint32_t schedule_counter = 0;
+// void connections(void* param){
+// 	uint32_t schedule_counter = 0;
 	
 	
-	for(;;){
-		// Check if we need to schedule any reconnections
-		if(wifi_reconnect){
-			schedule_counter++; // Increment counter
-			if(schedule_counter == 10){ // 5s for now
-				schedule_counter = 0;
-				wifi_reconnect = false;
-				//Serial.printf("Attempting WiFi connection...\n");
-				WiFi.begin(ssid, password);
-			}
-		} else { // No waiting event
-			if(WiFi.status() != WL_CONNECTED){
-				// Schedule reconnect
-				//Serial.printf("WiFi not connected, attempting reconnection...\n");
-				wifi_reconnect = true;
-			}
-		}
+// 	for(;;){
 
-		while(xQueueReceive(xECGMLQueue, &ml_ecg_buf, 100) == pdTRUE){
-			// Memcpy the buffer
-			Serial.printf("Received ECG ML Data in main code\n");
-			ecg_transmit = true;
-		}
+// 		while(xQueueReceive(xECGMLQueue, &ml_ecg_buf, 100) == pdTRUE){
+// 			// Memcpy the buffer
+// 			Serial.printf("Received ECG ML Data in main code\n");
+// 			ecg_transmit = true;
+// 		}
 
-		while(xQueueReceive(xPPGMLQueue, &ml_ppg_buf, 100) == pdTRUE){
-			// Memcpy the buffer
-			Serial.printf("Received PPG ML Data in main code\n");
-			ppg_transmit = true;
+// 		while(xQueueReceive(xPPGMLQueue, &ml_ppg_buf, 100) == pdTRUE){
+// 			// Memcpy the buffer
+// 			Serial.printf("Received PPG ML Data in main code\n");
+// 			ppg_transmit = true;
 			
-		}
+// 		}
 
-		while(xQueueReceive(xFeatureQueue, &feature_buf[feature_idx], 0) == pdTRUE){
+// 		while(xQueueReceive(xFeatureQueue, &feature_buf[feature_idx], 0) == pdTRUE){
             
-            // 1. Wait safely for matching PPG (1 second timeout)
-            if(xQueueReceive(xPPGQueue, &ppg_features, pdMS_TO_TICKS(1000)) == pdTRUE){ 
+//             // 1. Wait safely for matching PPG (1 second timeout)
+//             if(xQueueReceive(xPPGQueue, &ppg_features, pdMS_TO_TICKS(1000)) == pdTRUE){ 
                 
-                // --- SUCCESS: Both packets arrived ---
-                Serial.printf("Matched PPG! Calculating features.\n");
+//                 // --- SUCCESS: Both packets arrived ---
+//                 Serial.printf("Matched PPG! Calculating features.\n");
                 
-                // Calculate PTT
-                // Note: Using feature_buf[feature_idx] because we haven't incremented yet
-                long long diff = (long long)ppg_features.pm_t - (long long)feature_buf[feature_idx].rp_time;
+//                 // Calculate PTT
+//                 // Note: Using feature_buf[feature_idx] because we haven't incremented yet
+//                 long long diff = (long long)ppg_features.pm_t - (long long)feature_buf[feature_idx].rp_time;
 
-				if (diff > 0 && diff < 2000) {
-					// Valid PTT
-					feature_buf[feature_idx].ptt = (int)diff; // Safe to cast to int now
-					Serial.printf("PTT: %lld ms\n", diff);
-				} else {
-					// Invalid (Negative or Huge)
-					feature_buf[feature_idx].ptt = 0;
-					Serial.printf("Invalid PTT Diff: %lld ms\n", diff);
-				}
-                // Store valid data
-				Serial.printf("Received ppg features, transmitting...\n");
-				Serial.printf("All received features:\n");
-				Serial.printf("ECG BPM: %d\n", feature_buf[feature_idx].heart_rate);
-				Serial.printf("HRV: %f\n", feature_buf[feature_idx].hrv);
-				Serial.printf("R Peak Time: %llu\n", feature_buf[feature_idx].rp_time);
-				Serial.printf("PPG PW: %llu\n", ppg_features.pw);
-				Serial.printf("PPG PH: %llu\n", ppg_features.ph);
-				Serial.printf("PPG RR Interval: %llu\n", ppg_features.rr_interval);
-				Serial.printf("PPG PS Time: %llu\n", ppg_features.ps_t);
-				Serial.printf("PPG PM Time: %llu\n", ppg_features.pm_t);
-				Serial.printf("PPG PE Time: %llu\n", ppg_features.pe_t);
+// 				if (diff > 0 && diff < 2000) {
+// 					// Valid PTT
+// 					feature_buf[feature_idx].ptt = (int)diff; // Safe to cast to int now
+// 					Serial.printf("PTT: %lld ms\n", diff);
+// 				} else {
+// 					// Invalid (Negative or Huge)
+// 					feature_buf[feature_idx].ptt = 0;
+// 					Serial.printf("Invalid PTT Diff: %lld ms\n", diff);
+// 				}
+//                 // Store valid data
+// 				Serial.printf("Received ppg features, transmitting...\n");
+// 				Serial.printf("All received features:\n");
+// 				Serial.printf("ECG BPM: %d\n", feature_buf[feature_idx].heart_rate);
+// 				Serial.printf("HRV: %f\n", feature_buf[feature_idx].hrv);
+// 				Serial.printf("R Peak Time: %llu\n", feature_buf[feature_idx].rp_time);
+// 				Serial.printf("PPG PW: %llu\n", ppg_features.pw);
+// 				Serial.printf("PPG PH: %llu\n", ppg_features.ph);
+// 				Serial.printf("PPG RR Interval: %llu\n", ppg_features.rr_interval);
+// 				Serial.printf("PPG PS Time: %llu\n", ppg_features.ps_t);
+// 				Serial.printf("PPG PM Time: %llu\n", ppg_features.pm_t);
+// 				Serial.printf("PPG PE Time: %llu\n", ppg_features.pe_t);
 
-                // Debug Prints
+//                 // Debug Prints
 				
 
 
-            } else {
-                // --- FAILURE: ECG arrived, but PPG timed out ---
-                //Serial.println("Warning: PPG missing. Marking packet incomplete.");
+//             } else {
+//                 // --- FAILURE: ECG arrived, but PPG timed out ---
+//                 //Serial.println("Warning: PPG missing. Marking packet incomplete.");
                 
-                // IMPORTANT: Zero out the missing fields so you don't send garbage!
-                feature_buf[feature_idx].ptt = 0;
-            }
+//                 // IMPORTANT: Zero out the missing fields so you don't send garbage!
+//                 feature_buf[feature_idx].ptt = 0;
+//             }
 
-            // 2. Increment Buffer Index
-            feature_idx = (feature_idx + 1) % 5; 
-        }
+//             // 2. Increment Buffer Index
+//             feature_idx = (feature_idx + 1) % 5; 
+//         }
 
-		if(ecg_transmit && ppg_transmit && oneshotML){
-			// Ready to send ML data
-			oneshotML = false;
-			Serial.printf("------- Sending to ML endpoint -------\n");
-			ecg_transmit = false;
-			ppg_transmit = false;
-			sendML();
+// 		if(ecg_transmit && ppg_transmit){
+// 			// Ready to send ML data
+// 			oneshotML = false;
+// 			Serial.printf("------- Forming JSON/Sending Serial -------\n");
+// 			ecg_transmit = false;
+// 			ppg_transmit = false;
+// 			sendML();
 
-		}
+// 		}
 
-		vTaskDelay(pdMS_TO_TICKS(200));
-	}
-}
+// 		vTaskDelay(pdMS_TO_TICKS(200));
+// 	}
+// }
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
 void sendML(){
-	// Form the JSON!
-	// 1. Allocate HUGE Buffer (48KB). 
-    // JSON overhead is high (brackets, commas, keys). 
-    // 2500 samples * ~15 bytes/sample = ~37KB. We allocate 48KB for safety.
-	if(ESP.getFreeHeap() < 60000) {
-        Serial.println("Low memory! Skipping ML send to prevent crash.");
-        return;
-    }
-    DynamicJsonDocument doc(49152); 
-
-    // Check if allocation succeeded
-    if (doc.capacity() == 0) {
-        Serial.println("[Error] Heap allocation failed! Window dropped.");
-        return;
-    }
-
-
-    // Add ECG Array
-    JsonArray ecgArray = doc.createNestedArray("ecg");
-    for (int i = 0; i < ML_WINDOW_SIZE; i++) {
-        ecgArray.add(ml_ecg_buf[i]);
-    }
-
-    // Add PPG Array
-    JsonArray ppgArray = doc.createNestedArray("ppg");
-    for (int i = 0; i < ML_WINDOW_SIZE; i++) {
-        // Truncate PPG to 2 decimal places to save ~5KB of bandwidth
-        // e.g. 123.45678 -> 123.45
-        ppgArray.add((int)(ppg_window_buffer[i] * 100) / 100.0);
-    }
-
-    // 4. Serialize to String
-    // Note: We need a massive string buffer. 
-    // Using 'measureJson' lets us allocate exactly what we need.
-    String body;
-    // Pre-allocate to prevent heap fragmentation during serialization
-    body.reserve(measureJson(doc) + 100); 
-    serializeJson(doc, body);
-	Serial.println(body);
-
-    Serial.printf("[TX] Payload Size: %d bytes. Sending...\n", body.length());
 	
-	WiFiClientSecure client;
-	client.setCACert(MLrootCACertificate);
-	client.setTimeout(15000);
-	client.setInsecure();
-	client.setHandshakeTimeout(30);
-
-	HTTPClient https;
-	https.begin(client, ml_endpoint);
-	https.addHeader("Content-Type", "application/json");
-  	https.setTimeout(60000);
-
-	Serial.println("\nSending data to /post_vitals...");
-	int code = https.POST(body);
-
-	if (code == HTTP_CODE_OK) {
-		Serial.println("Transmission successful!");
-	} else {
-		Serial.printf("Failed transmission with code: %d ", code);
-		Serial.println(https.errorToString(code));
-	}
-
-	Serial.println("Server response:");
-	Serial.println(https.getString());
-	https.end();
+	
 }
 
 void sendFeatures(){

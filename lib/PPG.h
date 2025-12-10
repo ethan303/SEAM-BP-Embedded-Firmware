@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 10
+#define SERIAL_LENGTH 22
 #ifndef PPG_H
 #define PPG_H
 
