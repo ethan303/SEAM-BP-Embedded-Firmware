@@ -49,40 +49,39 @@ void MAX86174::setup()
 
     // MAX86174_BM_MEAS_AVER
     delay(10);
+    // LED 2 = L2, DRV Value = 0x1
+    // LED 3 = L3, DRV Value = 0x2
+    // LED 5 = L1, DRV Value = 0x0 ? 
+
+
     // LED 0 corresponds to LED 1 on the current board
     // LED 1 Corresponds to LED 2 on the current board ...
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, MAX86174_BM_PPG2_PWRDN);
 
     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 1); // Reset Device
-    uint8_t val = readRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1);
-   // Serial.printf("SYS_CFG_1 = 0x%x\n", val);
+    // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, 1); // Clear Reset
     
     delay(10);
-
+    // Clock frequency select - 250 Hz (2^15 / 83 = 250 Hz)
     writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0x00);
-    uint8_t val1 = readRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL);
-   // Serial.printf("MAX_86714_FR_CLK_FRQ_SEL = 0x%x\n", val1);
-
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x00);
-    uint8_t val2 = readRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB);
-   // Serial.printf("MAX86174_FR_CLK_DIVIDE_MSB = 0x%x\n", val2);
-
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x83);
-    uint8_t val3 = readRegister8(_i2caddr,  MAX86174_FR_CLK_DIVIDE_LSB);
-   // Serial.printf("MAX86174_FR_CLK_DIVIDE_LSB = 0x%x\n", val3);
+
 
     writeRegister8(_i2caddr, MAX86174_FIFO_CONFIG_2, MAX86174_BM_FIFO_FLUSH);
 
-    // CONFIG- AMBIENT (3V3 direct powered LED)
-    // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN ); // Enable Measurement 1
-    // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE);
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  MAX86174_BM_MEAS_AMB); // AMB = 0, DRVa = 0
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  00); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-    // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 00);
+    // CONFIG- AMBIENT (3V3 direct powered LED) - LED3
+     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN);     // Enable Measurement 1 and Measurement 2
+     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE);
+     
+     writeRegister8(_i2caddr, MAX86174_MEAS1_SEL, 0x01);                           // AMB[6] = 0 | DRVa[1:0] = b'10 = 0x2
+     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2) + 3);                 // Range (RGE)
+     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
+     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
 
+     
     // CONFIG- LED Enable (Header LED) (BOARD 1)
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN ); // Enable Measurement 1
     // writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  (2<<2) + 3); // AMB = 0, DRVa = 0
@@ -92,15 +91,30 @@ void MAX86174::setup()
     // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
     // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
 
-    // CONFIG- LED Enable (Header LED) (BOARD 2)
+    // CONFIG- LED Enable (Header LED) (BOARD 2) - LED2
+    // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS2_EN);       // Enable Measurement 2
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE);
-    writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
-    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN); // Enable Measurement 1
+
+    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  0x2);                            // AMB = 0, DRVa = 0x1 (LED2)
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
+    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
+    
+
+    // CONFIG - LED Enable LED5 on Measurement 3
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_SEL,  0x00);                            // AMB = 0, DRVa = 0x0 (LED5)
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_LEDA_CURRENT, 100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+   // writeRegister8(_i2caddr, MAX86174_MEAS4_LEDB_CURRENT, 100);
+
+    // Check which LEDs are receiving power
+   // auto status2 = readRegister8(_i2caddr, MAX86174_STATUS_2);
+   // Serial.printf("Status 2: %d\n", status2);
+    
     // writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
     // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, (0x1 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
     // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
@@ -111,62 +125,42 @@ void MAX86174::setup()
 
     delay(10);
 
-    // Disable LED3 since it fell off the PCB board
-    // The STATUS_2 register only checks voltage, not physical presence
-    // We need to ensure LED3 is not used in any measurement and its current is set to 0
-    //Serial.println("[MAX86174] Disabling LED3 (LED3 fell off PCB - physical component missing)...");
-    
+    // -----------------------------------------------------------------------
+    /*
     // 1. Verify MEAS1_SEL is using LED1+LED2 (LEDA+LEDB), not LED3
     auto meas1_sel_check = readRegister8(_i2caddr, MAX86174_MEAS1_SEL);
-   // Serial.printf("[MAX86174] MEAS1_SEL: 0x%02X ", meas1_sel_check);
-    // MEAS1_SEL bits: [7:6]=PD_SEL, [5:4]=AMB, [3:2]=DRVa, [1:0]=DRVb
-    // 0x01 = LEDA(DRVa=0) + LEDB(DRVb=1) = LED1 + LED2 ✓
     uint8_t drva = (meas1_sel_check >> 2) & 0x03;
     uint8_t drvb = meas1_sel_check & 0x03;
   //  Serial.printf("(DRVa=%d, DRVb=%d)\n", drva, drvb);
     if (drva == 1 || drvb == 2) {
       //  Serial.println("[MAX86174] ERROR: MEAS1_SEL is trying to use LED3!");
     } else {
-       // Serial.println("[MAX86174] MEAS1_SEL is using LED1+LED2 only (LED3 not selected) ✓");
+       // Serial.println("[MAX86174] MEAS1_SEL is using LED1+LED2 only (LED3 not selected)");
     }
     
-    // 2. Set LED3 current to 0 for all measurement channels (MEAS1, MEAS2, etc.)
-    // Even if not selected, setting current to 0 prevents any accidental activation
-   // Serial.println("[MAX86174] Setting all LED3 currents to 0...");
+    // Set LED3 current to 0 for all measurement channels (MEAS1, MEAS2, etc.)
     // Note: LEDA=LED1, LEDB=LED2, LEDC=LED3, LEDD=LED4
     // For MEAS1: LEDA and LEDB are already set, but we can't directly set LEDC current
-    // LED3 would be controlled through MEAS1_LEDC_CURRENT if it existed, but it doesn't
-    // LED3 is typically LEDC in other measurements
     
-    // 3. Disable LED3 compensation in INTERRUPT_ENABLE_2
+    //  Disable LED3 compensation in INTERRUPT_ENABLE_2
+    
     auto int_enable_2 = readRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_2);
-   // Serial.printf("[MAX86174] INTERRUPT_ENABLE_2 before: 0x%02X\n", int_enable_2);
     int_enable_2 &= ~MAX86174_LED3_COMPB_EN;  // Clear LED3 compensation enable
     writeRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_2, int_enable_2);
     auto int_enable_2_after = readRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_2);
-   // Serial.printf("[MAX86174] INTERRUPT_ENABLE_2 after: 0x%02X (LED3_COMPB_EN disabled)\n", int_enable_2_after);
     
-    // 4. Check STATUS_2 (this only shows voltage, not physical presence)
+    // Check STATUS_2 (this only shows voltage, not physical presence)
     // But if LED3_COMB is set, it means the sensor thinks LED3 has power
     auto status2 = readRegister8(_i2caddr, MAX86174_STATUS_2);
-   // Serial.printf("[MAX86174] STATUS_2: 0x%02X (LED3_COMB=%s - voltage check only, not physical presence)\n",
-               //  status2, (status2 & MAX86174_BM_LED3_COMB) ? "SET" : "clear");
-   // Serial.println("[MAX86174] Note: STATUS_2 LED3_COMB only indicates voltage, not if LED3 is physically present.");
     
-    // 5. Verify no other MEAS channels are enabled that might use LED3
+    // Verify no other MEAS channels are enabled that might use LED3
     auto sys_cfg_2 = readRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2);
-    //Serial.printf("[MAX86174] SYSTEM_CONFIG_2: 0x%02X\n", sys_cfg_2);
-    //if (sys_cfg_2 & MAX86174_BM_MEAS2_EN) Serial.println("[MAX86174] WARNING: MEAS2 is enabled - check if it uses LED3!");
-    //if (sys_cfg_2 & MAX86174_BM_MEAS3_EN) Serial.println("[MAX86174] WARNING: MEAS3 is enabled - check if it uses LED3!");
-   // if (sys_cfg_2 & MAX86174_BM_MEAS4_EN) Serial.println("[MAX86174] WARNING: MEAS4 is enabled - check if it uses LED3!");
-    
-    //Serial.println("[MAX86174] LED3 disabled. If FIFO still empty, issue is likely not LED3-related.");
-    
+    // ----------------------------------------------------------------
+    */
     // writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE); // Disable Ambient light cancellation.
     
-    // 6. Send SYSTEM_SYNC to start measurements
+    // Send SYSTEM_SYNC to start measurements
     // This is REQUIRED to start the measurement sequence after configuration
-   // Serial.println("[MAX86174] Sending SYSTEM_SYNC to start measurements...");
     writeRegister8(_i2caddr, MAX86174_SYSTEM_SYNC, 0x01);
     delay(100); // Give sensor time to start measurements
     
@@ -191,7 +185,7 @@ void MAX86174::printConfig() {
     // auto meas1_cfg4= readRegister8(_i2caddr, MAX86174_MEAS1_SEL);
    // Serial.println("-----------------------------------");
    // Serial.printf("scfg1:0x%x\n", sys_cfg_1);
-   // Serial.printf("scfg2:0x%x\n", sys_cfg_2);
+    Serial.printf("scfg2:0x%x\n", sys_cfg_2);
    // Serial.printf("scfg3:0x%x\n", sys_cfg_3);
    // Serial.printf("m1sel:0x%x\n", meas1_sel);
    // Serial.printf("m1cg1:0x%x\n", meas1_cfg1);
@@ -415,10 +409,90 @@ uint8_t MAX86174::readRegister8(uint8_t address, uint8_t reg)
 
 void MAX86174::writeRegister8(uint8_t address, uint8_t reg, uint8_t value)
 {
-    Serial.printf("Writing 0x%x to reg 0x%x\n", value, reg); // <-- debug
+   // Serial.printf("Writing 0x%x to reg 0x%x\n", value, reg); // <-- debug
     _i2cPort->beginTransmission(address);
     _i2cPort->write(reg);
     _i2cPort->write(value);
     uint8_t result = _i2cPort->endTransmission();
     if (result != 0) Serial.printf("I2C Error: %d\n", result);
 }
+// ----------------------------------------------------------------------------------------
+// Public helper methods for LED control
+uint8_t MAX86174::readReg(uint8_t reg) {
+    return readRegister8(_i2caddr, reg);
+}
+
+void MAX86174::writeReg(uint8_t reg, uint8_t value) {
+    writeRegister8(_i2caddr, reg, value);
+}
+
+void MAX86174::setLEDCurrent(uint8_t measChannel, uint8_t ledCurrent) {
+    uint8_t ledaReg, ledbReg;
+    
+    // Map measurement channel to LED current register addresses
+    switch(measChannel) {
+        case 1:
+            ledaReg = MAX86174_MEAS1_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS1_LEDB_CURRENT;
+            break;
+        case 2:
+            ledaReg = MAX86174_MEAS2_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS2_LEDB_CURRENT;
+            break;
+        case 3:
+            ledaReg = MAX86174_MEAS3_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS3_LEDB_CURRENT;
+            break;
+        case 4:
+            ledaReg = MAX86174_MEAS4_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS4_LEDB_CURRENT;
+            break;
+        case 5:
+            ledaReg = MAX86174_MEAS5_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS5_LEDB_CURRENT;
+            break;
+        case 6:
+            ledaReg = MAX86174_MEAS6_LEDA_CURRENT;
+            ledbReg = MAX86174_MEAS6_LEDB_CURRENT;
+            break;
+        default:
+            return; // Invalid channel
+    }
+    
+    writeRegister8(_i2caddr, ledaReg, ledCurrent);
+    writeRegister8(_i2caddr, ledbReg, 0); // Set LEDB to 0 (not used for single LED)
+}
+
+void MAX86174::configureLEDSelection(uint8_t measChannel, uint8_t drva, uint8_t drvb) {
+    uint8_t measSelReg;
+    
+    // Map measurement channel to MEAS_SEL register
+    switch(measChannel) {
+        case 1:
+            measSelReg = MAX86174_MEAS1_SEL;
+            break;
+        case 2:
+            measSelReg = MAX86174_MEAS2_SEL;
+            break;
+        case 3:
+            measSelReg = MAX86174_MEAS3_SEL;
+            break;
+        case 4:
+            measSelReg = MAX86174_MEAS4_SEL;
+            break;
+        case 5:
+            measSelReg = MAX86174_MEAS5_SEL;
+            break;
+        case 6:
+            measSelReg = MAX86174_MEAS6_SEL;
+            break;
+        default:
+            return; // Invalid channel
+    }
+    
+    // MEAS_SEL format: bits [3:2] = DRVa, bits [1:0] = DRVb
+    // DRVa=0: LED1, DRVa=1: LED2, DRVa=2: LED3, DRVa=3: LED4
+    uint8_t value = ((drva & 0x03) << 2) | (drvb & 0x03);
+    writeRegister8(_i2caddr, measSelReg, value);
+}
+// ----------------------------------------------------------------------------------------
