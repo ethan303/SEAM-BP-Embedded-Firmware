@@ -408,13 +408,13 @@ void detectPeak() {
                             
                             // Find the first zero crossing before this peak
                             // Look for the most recent zero crossing that occurred before indMaxDiff
-                            uint32_t zeroCrossingBeforePeak = 0;
-                            for (int i = numZeroCrossings - 1; i >= 0; i--) {
-                                if (zeroCrossingIndices[i] < indMaxDiff) {
-                                    zeroCrossingBeforePeak = zeroCrossingIndices[i];
-                                    break;
-                                }
-                            }
+                            //uint32_t zeroCrossingBeforePeak = 0;
+                            //for (int i = numZeroCrossings - 1; i >= 0; i--) {
+                              //  if (zeroCrossingIndices[i] < indMaxDiff) {
+                                //    zeroCrossingBeforePeak = zeroCrossingIndices[i];
+                                  //  break;
+                               // }
+                           // }
                             // Store peak information
                             if (numPeaks < MAX_SAMPLES && indMaxDiff < numSamp) {
                                 peakIndices[numPeaks] = indMaxDiff;
@@ -442,11 +442,6 @@ void detectPeak() {
 }
 
 void detectDicroticNotch(uint32_t zeroCrossingIndex, int numSamples) {
-    // Search for dicrotic notch BEFORE the zero crossing
-    // The dicrotic notch appears as a local minimum in the derivative
-    // It occurs about 20 samples before the zero crossing
-    
-    // Calculate search window: search backwards from zero crossing
     uint32_t searchEnd = zeroCrossingIndex;
     uint32_t searchStart;
     
@@ -509,17 +504,17 @@ void extractPPGFeatures(int numSamples) {
             }
         }
         
-        // 1. Time of peak
+        // time of peak
         peakTimes[i] = (float)peakIndex * fsInterval;
         
-        // 2. Time of max derivative
+        // time of max derivative
         maxDerivativeTimes[i] = (float)maxDerivIndex * fsInterval;
         
-        // 3. Find left and right zero crossings around max derivative for pulse width
+        // find left and right zero crossings around max derivative for pulse width
         uint32_t leftZeroCrossing = 0;
         uint32_t rightZeroCrossing = 0;
         
-        // Find left zero crossing (before max derivative)
+        // find left zero crossing (before max derivative)
         for (int j = numZeroCrossings - 1; j >= 0; j--) {
             if (zeroCrossingIndices[j] < maxDerivIndex) {
                 leftZeroCrossing = zeroCrossingIndices[j];
@@ -527,7 +522,7 @@ void extractPPGFeatures(int numSamples) {
             }
         }
         
-        // Find right zero crossing (after max derivative)
+        // find right zero crossing (after max derivative)
         for (int j = 0; j < numZeroCrossings; j++) {
             if (zeroCrossingIndices[j] > maxDerivIndex) {
                 rightZeroCrossing = zeroCrossingIndices[j];
@@ -535,15 +530,14 @@ void extractPPGFeatures(int numSamples) {
             }
         }
         
-        // Calculate pulse width: time between right and left zero crossings
+        // calculate pulse width: time between right and left zero crossings
         if (leftZeroCrossing > 0 && rightZeroCrossing > 0) {
             pulseWidths[i] = (float)(rightZeroCrossing - leftZeroCrossing) * fsInterval;
         } else {
             pulseWidths[i] = 0.0f;  // Invalid if zero crossings not found
         }
         
-        // 4. Calculate pulse height: amplitude at left zero crossing - baseline
-        // Baseline is the minimum value between previous peak and current peak
+        // calculate pulse height
         float baseline = 0.0f;
         if (i > 0) {
             // Find minimum value between previous peak and current left zero crossing
