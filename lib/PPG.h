@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 10
+#define SERIAL_LENGTH 22
 #ifndef PPG_H
 #define PPG_H
 
@@ -14,12 +14,12 @@
 // PPG Features structure (filled when peak is detected) - must be defined before class
 struct PPG_Features {
     int32_t ppg_hr;      // ppg heart rate (BPM)
-    float ppg_rr_int;    // ppg RR interval (ms)
-    uint32_t pulse_st;   // pulse start time (ms)
-    uint32_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope time
-    uint32_t pulse_endt; // pulse end time (ms)
-    float pulse_height;  // Amplitude from start to peak
-    float pulse_width;   // Width from start to end (ms)
+    uint64_t ppg_rr_int;    // ppg RR interval (ms)
+    uint64_t pulse_st;   // pulse start time (ms)
+    uint64_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope time
+    uint64_t pulse_endt; // pulse end time (ms)
+    uint64_t pulse_height;  // Amplitude from start to peak
+    uint64_t pulse_width;   // Width from start to end (ms)
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
@@ -44,40 +44,57 @@ public:
     // Window capture functions
     bool getPeakWindow(float* buffer);      // Copy the peak window to provided buffer
     void capturePeakWindow();
+
+    void sendWindow();
     
     // Driver wrappers
     uint16_t checkSamples();
     bool empty();
     void readSample();
+    void max17048();
 
+    float currentBatteryPercent = 0.0;
+    float lastBatteryPercent = 0.0;
     // Public variables
   bool fullWindowReady;     // public so main can access
+  void sendfiltSamp();
 
 private:
+
+uint32_t lastWindowTime = 0;
+const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     // Filter functions
     void hpfFilter();                       // apply high-pass FIR filter to the raw sample
     void lpfFilter();                       // apply low-pass FIR filter to the HPF output
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
-    void sendSerial(uint32_t timestamp, int32_t ppg1);
+    void sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDiff, int32_t testPeak, int32_t testEnd);
     uint8_t msg[SERIAL_LENGTH];
         
+    uint32_t filtIndex;
 
 // ---------- Driver Object ----------
     MAX86174* ppg_sensor;
 
+    HardwareSerial ppgUART;
+    
     // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
    const uint16_t fs = 250;                 // Sampling frequency in Hz
    const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms
    const uint16_t numCoefficients = 72;     // Number of FIR filter coefficients
    static const uint16_t NA = 3;
-   float maxDiff;                           // Peak variable for showing on debugging plots
+   float maxDiff;                         // Peak variable for showing on debugging plots
+   
+   
+   uint32_t testMaxDiff;                     // debugging variable - visualize middle of slope
+   uint32_t testPeak;                        // debugging variable - visualize start of slope
+   uint32_t testEnd;                         // debugging variable - visualize end of slope
 
 // ---------- Raw / filtered signals ----------
   ppg_sample raw_sample;
-  uint32_t sample_timestamp = 0;
+  uint64_t sample_timestamp = 0;
   float history[72];                        // History buffer for HPF (raw input samples)
   float hpfHistory[72];                     // History buffer for LPF (HPF output samples)
   float hpfOutput[72];                      // High-pass filtered output buffer
@@ -146,11 +163,11 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     static const uint16_t HISTORY_BUFFER_SIZE = 1250;  // Store last 5 seconds (1250 samples at 250 Hz)
     float filteredHistory[HISTORY_BUFFER_SIZE];        // Circular buffer for filtered samples
     float derivativeHistory[HISTORY_BUFFER_SIZE];      // Circular buffer for derivatives
-    uint32_t historyTimestamps[HISTORY_BUFFER_SIZE];    // Circular buffer for timestamps
+    uint64_t historyTimestamps[HISTORY_BUFFER_SIZE];    // Circular buffer for timestamps
 uint16_t historyWriteIndex = 0;                   // Write index for history buffer
 bool historyInitialized = false;                   // Flag when history buffer is full
 
-
+    
 
     // ---------- Peak Detection State Machine ----------
     enum ProcStateECG { 
@@ -182,16 +199,27 @@ bool historyInitialized = false;                   // Flag when history buffer i
     
     // Pulse start/end buffers
     static const uint8_t MAX_ZERO_CROSSINGS = 50;  // Size of zero crossing buffer (circular)
-    uint32_t pulseStartIndices[MAX_ZERO_CROSSINGS];  // Buffer to store zero crossing indices
-    uint32_t pulseStartValues[MAX_ZERO_CROSSINGS];   // Buffer to store zero crossing timestamps
-    uint32_t pulseEndIndices[MAX_ZERO_CROSSINGS];    // Buffer to store zero crossing indices
-    uint32_t pulseEndValues[MAX_ZERO_CROSSINGS];     // Buffer to store zero crossing timestamps 
+    uint64_t pulseStartIndices[MAX_ZERO_CROSSINGS];  // Buffer to store zero crossing indices
+    uint64_t pulseStartValues[MAX_ZERO_CROSSINGS];   // Buffer to store zero crossing timestamps
+    uint64_t pulseEndIndices[MAX_ZERO_CROSSINGS];    // Buffer to store zero crossing indices
+    uint64_t pulseEndValues[MAX_ZERO_CROSSINGS];     // Buffer to store zero crossing timestamps 
     uint8_t numPulseStarts = 0;                  // Number of zero crossings in buffer
     uint8_t numPulseEnds = 0;                    // Number of zero crossings in buffer
 
+
+    static const uint8_t MAX_FEATURE_BUFFER = 5; // Example size
+    uint64_t pulseWidths[MAX_FEATURE_BUFFER];
+    uint64_t pulseHeights[MAX_FEATURE_BUFFER];
+    uint64_t pulseMid[MAX_FEATURE_BUFFER];
+    uint64_t rrIntervals[MAX_FEATURE_BUFFER];
+    uint8_t featureWriteIndex = 0; // The index for writing new features
+    uint8_t numFeatures = 0;   
+    
+    void sendFeatures();
+
     // Current features
     PPG_Features currentFeatures;             // Current PPG features (updated when peak detected)
-    uint32_t lastPulseStartTime = 0;         // last pulse start time
+    uint64_t lastPulseStartTime = 0;         // last pulse start time
 };
 
 #endif
