@@ -23,6 +23,10 @@ struct PPG_Features {
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
+struct ppg_wavelength {
+    uint64_t timestamp;
+    int32_t history[72];
+};
 // Peak detection constants
 #define MIN_PEAK_INTERVAL_SAMPLES 100   // Minimum interval between peaks (samples)
 
@@ -96,6 +100,9 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float hpfOutput[72];                      // High-pass filtered output buffer
   float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
   float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
+
+
+  struct ppg_wavelength ppg_wv[4];
 
 
 

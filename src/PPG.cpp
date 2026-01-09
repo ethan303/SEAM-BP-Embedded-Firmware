@@ -78,36 +78,77 @@ void PPG::begin() {
 
 void PPG::update() {
 
-
     auto numNewSamples = checkSamples();
     static uint32_t current_time = millis();
     while(!empty()){
-        readSample();
-        if(raw_sample.tag == MAX86174_TAG_MEAS1_PPG2){
-            numSamp++;
-            sample_timestamp += 4;                      // Increment timestamp by 4 ms for each new sample at 250 Hz
+        
+        hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
+        lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
 
-            hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
-            lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
-            
-            // Store in history buffer (circular)
-            filteredHistory[historyWriteIndex] = filteredSample[0];
-            derivativeHistory[historyWriteIndex] = filtDerivative[0];
-            historyTimestamps[historyWriteIndex] = sample_timestamp;
-            historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
-            
-            filtIndex++;
+        // Store in history buffer (circular)
+        filteredHistory[historyWriteIndex] = filteredSample[0];
+        derivativeHistory[historyWriteIndex] = filtDerivative[0];
+        historyTimestamps[historyWriteIndex] = sample_timestamp;
+        historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
+        filtIndex++;
 
-            detectPeak();
-            
-            
-            #if DEBUG == 1
-                if(debug_mode == 'p'){
-                        sendSerial(sample_timestamp, (int32_t)(filteredSample[0]), testMaxDiff, testPeak, testEnd);
+        switch(ppg_config){
+            case '0': // Using PD0 (PPG1)
+                switch(raw_sample.tag){
+                    case MAX86174_TAG_MEAS1_PPG1:
+                        // Handle PPG1 sample
+                        
+                    break;
+
+                    case MAX86174_TAG_MEAS2_PPG1:
+                        // Handle PPG2 sample
+                    break;
+
+                    case MAX86174_TAG_MEAS3_PPG1:
+                        // Handle PPG3 sample
+                    break;
+
+                    case MAX86174_TAG_MEAS4_PPG1:
+                        // Handle PPG4 sample
+                    break;
+
+                    default:
+                    break;
                 }
-            #endif 
-            
-        }  
+            break;
+
+            case '1': // Using PD1 (PPG2)
+                switch(raw_sample.tag){
+                    case MAX86174_TAG_MEAS1_PPG2:
+                        // Handle PPG1 sample
+                        
+                    break;
+
+                    case MAX86174_TAG_MEAS2_PPG2:
+                        // Handle PPG2 sample
+                    break;
+
+                    case MAX86174_TAG_MEAS3_PPG2:
+                        // Handle PPG3 sample
+                    break;
+
+                    case MAX86174_TAG_MEAS4_PPG2:
+                        // Handle PPG4 sample
+                    break;
+
+                    default:
+                    break;
+                }
+            break;
+
+            default:
+            break;
+        }
+        #if DEBUG == 1
+            if(debug_mode == 'p'){
+                    sendSerial(sample_timestamp, (int32_t)(filteredSample[0]), testMaxDiff, testPeak, testEnd);
+            }
+        #endif 
     }
 }
 
