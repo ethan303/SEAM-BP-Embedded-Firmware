@@ -10,14 +10,23 @@ PPG::PPG(){
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
 
+    for (int w = 0; w < NUM_WAVELENGTHS; w++) {
+    for (int i = 0; i < 72; i++) {
+        wavelengths[w].history[i] = 0;
+        wavelengths[w].hpfHistory[i] = 0;
+        wavelengths[w].hpfOutput[i] = 0;
+        wavelengths[w].filteredSample[i] = 0;
+    }
+}
     
     // Init filter buffers to 0
-    for(int i=0; i<72; i++){
+   /* for(int i=0; i<72; i++){
         history[i] = 0;        // HPF input buffer (raw samples)
         hpfHistory[i] = 0;      // LPF input buffer (HPF output)
         hpfOutput[i] = 0;       // HPF output buffer
         filteredSample[i] = 0;  // LPF output buffer (final output)
     }
+        */
     for(int i=0; i<3; i++){
         filtDerivative[i] = 0;
     }
@@ -82,36 +91,41 @@ void PPG::update() {
     static uint32_t current_time = millis();
     while(!empty()){
         
-        hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
-        lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
+        readSample();
+      //  hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
+      //  lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
 
         // Store in history buffer (circular)
-        filteredHistory[historyWriteIndex] = filteredSample[0];
-        derivativeHistory[historyWriteIndex] = filtDerivative[0];
-        historyTimestamps[historyWriteIndex] = sample_timestamp;
-        historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
-        filtIndex++;
+       // filteredHistory[historyWriteIndex] = filteredSample[0];
+      //  derivativeHistory[historyWriteIndex] = filtDerivative[0];
+       // historyTimestamps[historyWriteIndex] = sample_timestamp;
+       // historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
+      //  filtIndex++;
+
+        int wl = 0;
 
         switch(ppg_config){
             case '0': // Using PD0 (PPG1)
                 switch(raw_sample.tag){
                     case MAX86174_TAG_MEAS1_PPG1:
                         // Handle PPG1 sample
-                        
+                        wl = 0;
                     break;
 
                     case MAX86174_TAG_MEAS2_PPG1:
                         // Handle PPG2 sample
+                        wl = 1;
                     break;
 
                     case MAX86174_TAG_MEAS3_PPG1:
                         // Handle PPG3 sample
+                        wl = 2;
                     break;
 
                     case MAX86174_TAG_MEAS4_PPG1:
                         // Handle PPG4 sample
+                        wl = 3;
                     break;
-
                     default:
                     break;
                 }
@@ -121,19 +135,22 @@ void PPG::update() {
                 switch(raw_sample.tag){
                     case MAX86174_TAG_MEAS1_PPG2:
                         // Handle PPG1 sample
-                        
+                        wl = 0;
                     break;
 
                     case MAX86174_TAG_MEAS2_PPG2:
                         // Handle PPG2 sample
+                        wl = 1;
                     break;
 
                     case MAX86174_TAG_MEAS3_PPG2:
                         // Handle PPG3 sample
+                        wl = 2;
                     break;
 
                     case MAX86174_TAG_MEAS4_PPG2:
                         // Handle PPG4 sample
+                        wl = 3;
                     break;
 
                     default:
@@ -144,9 +161,18 @@ void PPG::update() {
             default:
             break;
         }
+
+        float input = (float)(raw_sample.val);
+        hpfFilter(wavelengths[wl], input);               // Apply high-pass filter first (removes baseline drift)
+        lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
+
+        
         #if DEBUG == 1
             if(debug_mode == 'p'){
-                    sendSerial(sample_timestamp, (int32_t)(filteredSample[0]), testMaxDiff, testPeak, testEnd);
+                    sendSerial((int32_t)wavelengths[0].filteredSample[0],
+                    (int32_t)wavelengths[1].filteredSample[0], 
+                    (int32_t)wavelengths[2].filteredSample[0],
+                    (int32_t)wavelengths[3].filteredSample[0]);
             }
         #endif 
     }
@@ -168,49 +194,49 @@ bool PPG::empty(){
 }
 
 
-void PPG::hpfFilter() {
+void PPG::hpfFilter(ppg_wavelength &wl, float input) {
     // Shift history buffer (raw input samples)
     for (int i = numCoefficients - 1; i > 0; i--) {
-        history[i] = history[i - 1];
+        wl.history[i] = wl.history[i - 1];
     }
-    history[0] = (float)raw_sample.val;
+    wl.history[0] = input;
 
     // Shift HPF output buffer
     for (int i = numCoefficients - 1; i > 0; i--) {
-        hpfOutput[i] = hpfOutput[i - 1];
+        wl.hpfOutput[i] = wl.hpfOutput[i - 1];
     }
 
     // Apply high-pass filter on raw samples
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += HP_B[i] * history[i];
+        sum += HP_B[i] * wl.history[i];
     }
-    hpfOutput[0] = sum;
+    wl.hpfOutput[0] = sum;
 }
 
-void PPG::lpfFilter() {
+void PPG::lpfFilter(ppg_wavelength &wl) {
     // Shift LPF history buffer (HPF output samples)
     for (int i = numCoefficients - 1; i > 0; i--) {
-        hpfHistory[i] = hpfHistory[i - 1];
+        wl.hpfHistory[i] = wl.hpfHistory[i - 1];
     }
-    hpfHistory[0] = hpfOutput[0];  // Use latest HPF output as LPF input
+    wl.hpfHistory[0] = wl.hpfOutput[0];  // Use latest HPF output as LPF input
 
     // Shift LPF output buffer
     for (int i = numCoefficients - 1; i > 0; i--) {
-        filteredSample[i] = filteredSample[i - 1];
+        wl.filteredSample[i] = wl.filteredSample[i - 1];
     }
 
     // Apply low-pass filter on HPF output
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += LP_B[i] * hpfHistory[i];
+        sum += LP_B[i] * wl.hpfHistory[i];
     }
-    filteredSample[0] = sum;
+    wl.filteredSample[0] = sum;
 
-    if (!capturingWindow) {
-        windowBuffer[windowIndex] = filteredSample[0];
-        windowIndex = (windowIndex + 1) % WINDOW_SIZE;
-    }
+   // if (!capturingWindow) {
+   //     windowBuffer[windowIndex] = filteredSample[0];
+   //     windowIndex = (windowIndex + 1) % WINDOW_SIZE;
+   // }
 }
 
 
@@ -462,34 +488,30 @@ bool PPG::getPeakWindow(float* buffer) {
     return true;
 }
 
-void PPG::sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDiff, int32_t testPeak, int32_t testEnd){
+void PPG::sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4){
   msg[0] = 0x55; // Header
 
 
-  msg[1] = (uint8_t)(timestamp & 0xFF);
-  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
-  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
-  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
+  msg[1] = (uint8_t)(wl1 & 0xFF);
+  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
+  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
+  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
 
-  msg[5] = (uint8_t)((ppg_filtered & 0xFF));
-  msg[6] = (uint8_t)((ppg_filtered >> 8) & 0xFF);
-  msg[7] = (uint8_t)((ppg_filtered >> 16) & 0xFF);
-  msg[8] = (uint8_t)((ppg_filtered >> 24) & 0xFF);
+  msg[5] = (uint8_t)((wl2 & 0xFF));
+  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
+  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
+  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
 
-  msg[9] = (uint8_t)((testMaxDiff & 0xFF));
-  msg[10] = (uint8_t)((testMaxDiff >> 8) & 0xFF);
-  msg[11] = (uint8_t)((testMaxDiff >> 16) & 0xFF);
-  msg[12] = (uint8_t)((testMaxDiff >> 24) & 0xFF);
+  msg[9] = (uint8_t)((wl3 & 0xFF));
+  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
+  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
+  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
 
-  msg[13] = (uint8_t)((testPeak & 0xFF));
-  msg[14] = (uint8_t)((testPeak >> 8) & 0xFF);
-  msg[15] = (uint8_t)((testPeak >> 16) & 0xFF);
-  msg[16] = (uint8_t)((testPeak >> 24) & 0xFF);
+  msg[13] = (uint8_t)((wl4 & 0xFF));
+  msg[14] = (uint8_t)((wl4 >> 8) & 0xFF);
+  msg[15] = (uint8_t)((wl4 >> 16) & 0xFF);
+  msg[16] = (uint8_t)((wl4 >> 24) & 0xFF);
 
-  msg[17] = (uint8_t)((testEnd & 0xFF));
-  msg[18] = (uint8_t)((testEnd >> 8) & 0xFF);
-  msg[19] = (uint8_t)((testEnd >> 16) & 0xFF);
-  msg[20] = (uint8_t)((testEnd >> 24) & 0xFF);
 
   msg[SERIAL_LENGTH-1] = msg[1];
   for(int i=2; i<SERIAL_LENGTH-1; i++){

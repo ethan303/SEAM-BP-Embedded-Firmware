@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 22
+#define SERIAL_LENGTH 18
 #ifndef PPG_H
 #define PPG_H
 
@@ -26,7 +26,13 @@ struct PPG_Features {
 struct ppg_wavelength {
     uint64_t timestamp;
     int32_t history[72];
+    int32_t hpfOutput[72];
+    int32_t hpfHistory[72];
+    int32_t filteredSample[72];
 };
+
+    
+
 // Peak detection constants
 #define MIN_PEAK_INTERVAL_SAMPLES 100   // Minimum interval between peaks (samples)
 
@@ -59,18 +65,20 @@ public:
   bool fullWindowReady;     // public so main can access
   void sendfiltSamp();
 
+  static const int NUM_WAVELENGTHS = 4;
+    struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
 
 private:
 
 uint32_t lastWindowTime = 0;
 const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     // Filter functions
-    void hpfFilter();                       // apply high-pass FIR filter to the raw sample
-    void lpfFilter();                       // apply low-pass FIR filter to the HPF output
+    void hpfFilter(ppg_wavelength &wl, float input);                       // apply high-pass FIR filter to the raw sample
+    void lpfFilter(ppg_wavelength &wl);                       // apply low-pass FIR filter to the HPF output
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
-    void sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDiff, int32_t testPeak, int32_t testEnd);
+    void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4);
     uint8_t msg[SERIAL_LENGTH];
         
     uint32_t filtIndex;
