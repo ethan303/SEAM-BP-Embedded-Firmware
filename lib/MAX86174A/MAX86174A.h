@@ -206,7 +206,6 @@ typedef enum
 #include <Wire.h>
 #include <deque>
 #include <Arduino.h>
-#include "../PPG.h"
 
 #define MAX_DEBUG true
 
@@ -231,6 +230,8 @@ public:
 
     uint16_t check();
     std::deque<ppg_sample> samples;
+
+    char ppg_configuration;
 
 private:
     uint8_t i2c_en_pin;

@@ -31,44 +31,44 @@ ECG::ECG() {
 
 void ECG::begin() {
     
-    ecg = new ADS1293(DRDY_PIN, CSB_PIN);
-    ecg->begin(SCK_PIN, MISO_PIN, MOSI_PIN);
+    // ecg = new ADS1293(DRDY_PIN, CSB_PIN);
+    // ecg->begin(SCK_PIN, MISO_PIN, MOSI_PIN);
     
-    ecg->applyGlobalConfig(GlobalConfig::End);
-    ecg->configureChannel1(FlexCh1Mode::Default);
-    ecg->configureChannel2(FlexCh2Mode::Default);
-    ecg->enableCommonModeDetection(CMDetMode::Enabled);
+    // ecg->applyGlobalConfig(GlobalConfig::End);
+    // ecg->configureChannel1(FlexCh1Mode::Default);
+    // ecg->configureChannel2(FlexCh2Mode::Default);
+    // ecg->enableCommonModeDetection(CMDetMode::Enabled);
     
-    ecg->configureOscillator(OscMode::Default);
+    // ecg->configureOscillator(OscMode::Default);
 
-    ecg->configureAFEShutdown(AFEShutdownMode::AFE_On);
+    // ecg->configureAFEShutdown(AFEShutdownMode::AFE_On);
 
-    ecg->setChannelGain(1, ADS1293::PgaGain::G8);
-    ecg->setChannelGain(2, ADS1293::PgaGain::G8);
-    ecg->setChannelGain(3, ADS1293::PgaGain::G8);
+    // ecg->setChannelGain(1, ADS1293::PgaGain::G8);
+    // ecg->setChannelGain(2, ADS1293::PgaGain::G8);
+    // ecg->setChannelGain(3, ADS1293::PgaGain::G8);
 
-    ecg->configureDRDYSource(DRDYSource::Default);
-    ecg->configureChannelConfig(ChannelConfig::Default3Lead);
+    // ecg->configureDRDYSource(DRDYSource::Default);
+    // ecg->configureChannelConfig(ChannelConfig::Default3Lead);
 
-    ecg->writeRegister(Register::RLD_CN, 0x01);
-    // ecg->configureRLD(RLDMode::Default);
+    // ecg->writeRegister(Register::RLD_CN, 0x01);
+    // // ecg->configureRLD(RLDMode::Default);
 
-    // Output Data Rate configuration (320Hz target)
-    // ODR = fs/(R1*R2*R3) R1 = 4, R2 = 5, R3 = 16
-    // SDM fs should be default (102400Hz)
-    // ecg->writeRegister(Register::R1_RATE, 0x00); // R1 = 4 (Default)
-    // ecg->writeRegister(Register::R2_RATE, 0x02); // R2 = 5
-    // ecg->writeRegister(Register::R3_RATE_CH1, 0x10); // R3 = 16
-    ecg->setSamplingRate(SamplingRate::SPS_400);
+    // // Output Data Rate configuration (320Hz target)
+    // // ODR = fs/(R1*R2*R3) R1 = 4, R2 = 5, R3 = 16
+    // // SDM fs should be default (102400Hz)
+    // // ecg->writeRegister(Register::R1_RATE, 0x00); // R1 = 4 (Default)
+    // // ecg->writeRegister(Register::R2_RATE, 0x02); // R2 = 5
+    // // ecg->writeRegister(Register::R3_RATE_CH1, 0x10); // R3 = 16
+    // ecg->setSamplingRate(SamplingRate::SPS_400);
 
 
-    // Locks write access after calling start conversions, so configure sampling frequency BEFORE
-    ecg->applyGlobalConfig(GlobalConfig::Start);
+    // // Locks write access after calling start conversions, so configure sampling frequency BEFORE
+    // ecg->applyGlobalConfig(GlobalConfig::Start);
 
     
-    // DEBUGGING ----------------------------------
-    Serial.println("ECG module initialized.");
-    // --------------------------------------------
+    // // DEBUGGING ----------------------------------
+    // Serial.println("ECG module initialized.");
+    // // --------------------------------------------
 }
 
 void ECG::update(int32_t incomingSample) {

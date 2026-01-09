@@ -1,11 +1,12 @@
 #include "../lib/PPG.h"
 #include <Arduino.h>
-#include <HardwareSerial.h>
 #include <Wire.h>
 
 extern char debug_mode; // From main.cpp
+extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 
-PPG::PPG() {
+
+PPG::PPG(){
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
 
@@ -61,14 +62,7 @@ PPG::PPG() {
 
 void PPG::begin() {
 
-
-
-    char received = 0;
-    ulong curr_time = 0;
-    uint8_t bufSize = sizeof(ulong);
-    uint8_t bufi = 0;
-
-    char buf[bufSize];
+    ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp
 
 
     while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){

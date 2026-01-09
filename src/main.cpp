@@ -115,6 +115,7 @@ ECG myECG;
 PPG myPPG;
 
 char debug_mode;
+char ppg_config;
 
 void setup() {
 	
@@ -131,22 +132,41 @@ void setup() {
                 debug_mode = Serial.read();
                 switch(debug_mode){
                     case 'p':
-                        Serial.println("Entering serial plotting mode...");
+                        Serial.println("\nEntering serial plotting mode...");
                         done = true;
                     break;
 
                     case 'f':
-                        Serial.println("Entering feature mode...");
+                        Serial.println("\nEntering feature mode...");
                         done = true;
                     break;
 
                     default:
-                        Serial.print("Unknown input for debug mode, please try again: ");
+                        Serial.print("\nUnknown input for debug mode, please try again: ");
+                    break;
+                }
+            }
+        }
+        done = false;
+        Serial.print("Please enter a number 1-5 for PPG configuration: ");
+        while(!done){
+            if(Serial.available() > 0){
+                ppg_config = Serial.read();
+                Serial.println(ppg_config);
+                switch(ppg_config){
+                    case '0':
+                    case '1':
+                        Serial.printf("\nEntered configuration: %c, initializing PPG sensor...\n", ppg_config);
+                    break;
+
+                    default:
+                        Serial.print("\nNumber out of range or invalid input, try again: ");
                     break;
                 }
             }
         }
     #else
+    // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SEAM-BP device online, initializing peripherals...");
     #endif
 	
@@ -154,10 +174,7 @@ void setup() {
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
-	timer = timerBegin(0, 80, true);
-	// timerAttachInterrupt(timer, &timingISR, true);
-	// timerAlarmWrite(timer, 20000, true);
-	// timerAlarmEnable(timer); // STARTS INTERRUPTS
+
 
 	//myECG.begin();
 

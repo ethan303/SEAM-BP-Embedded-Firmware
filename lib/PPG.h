@@ -51,13 +51,10 @@ public:
     uint16_t checkSamples();
     bool empty();
     void readSample();
-    void max17048();
 
-    float currentBatteryPercent = 0.0;
-    float lastBatteryPercent = 0.0;
-    // Public variables
   bool fullWindowReady;     // public so main can access
   void sendfiltSamp();
+
 
 private:
 
@@ -77,7 +74,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
 // ---------- Driver Object ----------
     MAX86174* ppg_sensor;
 
-    HardwareSerial ppgUART;
     
     // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
