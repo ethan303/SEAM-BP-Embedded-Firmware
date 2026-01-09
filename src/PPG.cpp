@@ -2,18 +2,13 @@
 #include <Arduino.h>
 #include <HardwareSerial.h>
 #include <Wire.h>
-#include "Adafruit_MAX1704X.h"
 
-Adafruit_MAX17048 maxlipo;
-bool addr0x36 = true;
+extern char debug_mode; // From main.cpp
 
-
-
-PPG::PPG() : ppgUART(1) {
+PPG::PPG() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
 
-    ppgUART.setTxBufferSize(16384);
     
     // Init filter buffers to 0
     for(int i=0; i<72; i++){
@@ -66,16 +61,6 @@ PPG::PPG() : ppgUART(1) {
 
 void PPG::begin() {
 
-    if (!maxlipo.begin()) {
-    Serial.println(F("Couldnt find Adafruit MAX17048"));
-  // found max17048!
-  }
-  else {
-    addr0x36 = true;
-    Serial.print(F("Found MAX17048"));
-    Serial.print(F(" with Chip ID: 0x")); 
-    Serial.println(maxlipo.getChipID(), HEX);
-  }
 
 
     char received = 0;
@@ -94,47 +79,11 @@ void PPG::begin() {
     #if DEBUG == 1
     Serial.println("PPG module initialized.");
     #endif
-    ppgUART.begin(460800, SERIAL_8N1, 38, 39);
 
-   /* bool handshaked = false;
-    while (!handshaked) {
-        if (ppgUART.available()) {
-            char c = ppgUART.read();
-            if (c == 'r') {
-                // Received Request! Send Acknowledge.
-                ppgUART.print('a');
-                handshaked = true;
-                Serial.println("Handshake! Waiting for timestamp...");
-            }
-        }
-    }
-
-    // COMMENT OUT FOR PPG ONLY --------------------------------------
-    while (ppgUART.available() <= 0) {
-       // Serial.println("Waiting...");
-    }
-
-    String timeStr = ppgUART.readStringUntil('\n');
-
-    if (timeStr.length() > 0) {
-        // Convert String to unsigned long
-        // sscanf or strtoul is safer than toInt for large numbers
-        sample_timestamp = strtoull(timeStr.c_str(), NULL, 10);
-        Serial.printf("Synced Time: %llu\n", sample_timestamp);
-    } else {
-        Serial.println("Error: Timestamp timed out!");
-        sample_timestamp = 0;
-    }
-    
-    Serial.printf("Received Timestamp: %llu\n", sample_timestamp);
-  //-------------------------------------------------------------------  */
 }
 
 void PPG::update() {
 
-    if (addr0x36 == true) {
-    max17048();
-  }
 
     auto numNewSamples = checkSamples();
     static uint32_t current_time = millis();
@@ -153,33 +102,21 @@ void PPG::update() {
             historyTimestamps[historyWriteIndex] = sample_timestamp;
             historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
             
-            // ensure history has enough values
-           // if (numSamp >= numCoefficients + HISTORY_BUFFER_SIZE) {
-            //    historyInitialized = true;
-           // }
             filtIndex++;
 
-            
             detectPeak();
-           // sendfiltSamp();
             
             
             #if DEBUG == 1
-            //sendSerial(sample_timestamp, (raw_sample.val - 250000), (int32_t)(filteredSample[0]), (testMaxDiff));
-           // sendSerial(sample_timestamp, (int32_t)(filteredSample[0]));
-           sendSerial(sample_timestamp, (int32_t)(filteredSample[0]), testMaxDiff, testPeak, testEnd);
-           //testMaxDiff = 0;
-          // testPeak = 0;
-          // testEnd = 0;
-           // Serial.printf(">Raw Sample: %d\n", raw_sample.val);
-           // Serial.printf(">Filtered Sample: %.2f at Index:  %d\n", filteredSample[0], numSamp);
-           // Serial.printf(">Derivative: %.2f at index: %d\n", filtDerivative[0], numSamp);
+                if(debug_mode == 'p'){
+                        sendSerial(sample_timestamp, (int32_t)(filteredSample[0]), testMaxDiff, testPeak, testEnd);
+                }
             #endif 
             
         }  
     }
-    
 }
+
 
 void PPG::readSample() {
     raw_sample = ppg_sensor->samples.front();
@@ -288,7 +225,10 @@ if (numSamp < 2) {
                 currentFeatures.pulse_endt = pulseEndTime;
                 
                 #if DEBUG == 1
-                Serial.printf("[DEBUG] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", postZeroCrossInd, pulseEndTime);
+                    if(debug_mode == 'f'){
+                        Serial.printf("[DEBUG] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", postZeroCrossInd, pulseEndTime);
+                    }
+                
                 #endif
 
                 heartbeat = false;
@@ -407,11 +347,15 @@ if (numSamp < 2) {
             //sendFeatures();
         }
         
-        // Debug print for completed pulse
+        // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
-        Serial.printf("[DEBUG] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
-                      currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
-                    currentFeatures.ppg_rr_int);
+        
+            if(debug_mode == 'f'){ // Print features only if debug mode is feature
+                Serial.printf("[DEBUG] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
+                                currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
+                                currentFeatures.ppg_rr_int);
+            }
+        
         #endif
 
         // Reset flag
@@ -517,99 +461,4 @@ void PPG::sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDi
     msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
   }
   Serial.write(msg, SERIAL_LENGTH);
-}
-
-void PPG::sendFeatures() {
-//ppgUART.printf("FEAT_START,%d\n", MAX_FEATURE_BUFFER);
-    ppgUART.printf("F");
-    #if DEBUG == 1
-    Serial.println("[TX_BATCH] Sending ASCII feature batch over ppgUART.");
-    #endif
-
-    uint8_t index = featureWriteIndex % MAX_FEATURE_BUFFER;
-        
-        // Index, Width, Height, RR, StartTime, MidTime, EndTime
-        ppgUART.printf("%llu,%llu,%llu,%llu,%llu,%llu\n",
-                       pulseWidths[index],                    // Pulse Width 
-                       pulseStartValues[index],               // Pulse Height 
-                       rrIntervals[index],                    // RR Interval 
-                       pulseStartIndices[index],              // Pulse Start Time 
-                       pulseMid[index],                       // Pulse Mid Time 
-                       pulseEndIndices[index]);               // Pulse End Time 
-
-        // Small delay to allow UART buffer to clear
- //   }
-    Serial.println("[TX_BATCH] Features Sent.");
-  //  ppgUART.printf("FEAT_END\n");
-
-}
-
-
-void PPG::sendWindow() {
-    Serial.println("[BATCH] Sending Window...");
-    ppgUART.print('W'); // Header
-
-    // Create a temporary buffer for formatting to avoid multiple printf calls
-    char buffer[32]; 
-
-    for (uint16_t i = 0; i < HISTORY_BUFFER_SIZE; i++) {
-        // Format string
-        int len = sprintf(buffer, "%.4f\n", filteredHistory[i]);
-
-        // Write to UART hardware buffer
-        ppgUART.write((uint8_t*)buffer, len);
-
-        // Only delay if the hardware buffer is physically full to prevent data loss
-        // This is much faster than blind delay(1)
-        if (ppgUART.availableForWrite() < 32) {
-            ppgUART.flush(); // Wait for buffer to clear slightly
-        }
-    }
-
-    fiveSecIndex = 0;
-    fullWindowReady = false;
-    Serial.println("[BATCH] Window Sent.");
-}
-
-void PPG::sendfiltSamp() {
-
-    //ppgUART.printf("W");
-    ppgUART.printf("%.2f", filteredSample[0]);
-
-    #if DEBUG == 1
-    Serial.println("[TX_BATCH] ASCII transfer complete.");
-    #endif
-}
-
-/*void PPG::sendWindow() {
- //   ppgUART.printf("WINDOW_START,%d\n", HISTORY_BUFFER_SIZE); 
-    Serial.println("ENTERED SEND WINDOW");
-    ppgUART.printf("W");
-    for (uint16_t i = 0; i < HISTORY_BUFFER_SIZE; i++) {
-        // Print index and the float sample value
-        ppgUART.printf("%.4f\n", 
-                       fiveSecWindow[i]);
-
-        // Small delay (critical for the 5KB window data)
-    }
-    
-  //  ppgUART.printf("WINDOW_END\n");
-    ppgUART.printf("W");
-    #if DEBUG == 1
-    Serial.println("[TX_BATCH] ASCII transfer complete.");
-    #endif
-    fiveSecIndex = 0;
-    fullWindowReady = false;
-} */
-
-
-void PPG::max17048() {
-
- lastBatteryPercent = currentBatteryPercent;
-currentBatteryPercent = maxlipo.cellPercent();
- 
- if (lastBatteryPercent - currentBatteryPercent >= 1.0 ) {
-    ppgUART.printf("B");
-    ppgUART.printf("%.2f", currentBatteryPercent);
- }
 }

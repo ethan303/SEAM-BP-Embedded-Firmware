@@ -230,6 +230,7 @@ typedef enum
 #include <Wire.h>
 #include <deque>
 #include <Arduino.h>
+#include "../PPG.h"
 
 #define MAX_DEBUG true
 
