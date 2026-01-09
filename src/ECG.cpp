@@ -8,9 +8,7 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-#define SENDSERIAL 1
-#define DEBUG 0
-#define SENDML 1
+
 
 ECG::ECG() {
     // Initialize Pan-Tompkins buffers
