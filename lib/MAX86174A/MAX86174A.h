@@ -49,7 +49,31 @@
 #define MAX86174_BM_MEAS_AVER 0b00000111
 #define MAX86174_BM_MEAS_TINT 0b00011000
 #define MAX86174_BM_MEAS_PDSEL 0b11000000
+#define MAX86174_PDSEL_0 0b00000000
+#define MAX86174_PDSEL_1 0b01000000
+#define MAX86174_PDSEL_2 0b10000000
+#define MAX86174_PDSEL_3 0b11000000
 
+// -------------------------------------------------------
+// AMB LIGHT SELECTION
+#define MAX86174_AMB_LED_DISABLED 0b00000000
+#define MAX86174_AMB_LED_ENABLED  0b01000000
+
+// LED DRVA SELECTION
+#define MAX86174_DRVA_LED1 0b00000000
+#define MAX86174_DRVA_LED2 0b00000001
+#define MAX86174_DRVA_LED3 0b00000010
+#define MAX86174_DRVA_LED4 0b00000011
+
+// LED DRVB SELECTION
+#define MAX86174_DRVB_LED1 0b00000000
+#define MAX86174_DRVB_LED2 0b00000100
+#define MAX86174_DRVB_LED3 0b00001000
+#define MAX86174_DRVB_LED4 0b00001100
+
+// MEASURE AVG SELECTION
+#define MAX86174_MEAS_AVER_2 0b00000010     // number of LED pulses = 4
+// ------------------------------------------------------ 
 
 // For System Config 1
 #define MAX86174_BM_RESET 0b00000001
@@ -230,6 +254,15 @@ public:
 
     uint16_t check();
     std::deque<ppg_sample> samples;
+    // ----------------------------------------------------------------------------------------
+    // Public helper methods for LED control (for testing)
+    void setLEDCurrent(uint8_t measChannel, uint8_t ledCurrent);
+    void configureLEDSelection(uint8_t measChannel, uint8_t drva, uint8_t drvb);
+    uint8_t readReg(uint8_t reg);
+    void writeReg(uint8_t reg, uint8_t value);
+    // ----------------------------------------------------------------------------------------
+
+    char ppg_configuration;
 
 private:
     uint8_t i2c_en_pin;
@@ -241,7 +274,7 @@ private:
     void writeRegister8(uint8_t address, uint8_t reg, uint8_t value);
     byte getReadPointer();
     byte getWritePointer();
-    int num_active_channels = 1;
+    int num_active_channels = 2;        // change from 1 to 3 so that we are reading from 3 LEDs ? 
 };
 
 

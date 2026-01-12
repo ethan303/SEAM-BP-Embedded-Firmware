@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 
-#define SERIAL_LENGTH 22
+#define SERIAL_LENGTH 18
 #ifndef PPG_H
 #define PPG_H
 
@@ -22,6 +22,16 @@ struct PPG_Features {
     uint64_t pulse_width;   // Width from start to end (ms)
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
+
+struct ppg_wavelength {
+    uint64_t timestamp;
+    int32_t history[72];
+    int32_t hpfOutput[72];
+    int32_t hpfHistory[72];
+    int32_t filteredSample[72];
+};
+
+    
 
 // Peak detection constants
 #define MIN_PEAK_INTERVAL_SAMPLES 100   // Minimum interval between peaks (samples)
@@ -51,25 +61,24 @@ public:
     uint16_t checkSamples();
     bool empty();
     void readSample();
-    void max17048();
 
-    float currentBatteryPercent = 0.0;
-    float lastBatteryPercent = 0.0;
-    // Public variables
   bool fullWindowReady;     // public so main can access
   void sendfiltSamp();
+
+  static const int NUM_WAVELENGTHS = 4;
+    struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
 
 private:
 
 uint32_t lastWindowTime = 0;
 const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     // Filter functions
-    void hpfFilter();                       // apply high-pass FIR filter to the raw sample
-    void lpfFilter();                       // apply low-pass FIR filter to the HPF output
+    void hpfFilter(ppg_wavelength &wl, float input);                       // apply high-pass FIR filter to the raw sample
+    void lpfFilter(ppg_wavelength &wl);                       // apply low-pass FIR filter to the HPF output
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
-    void sendSerial(uint32_t timestamp, int32_t ppg_filtered, int32_t testMaxDiff, int32_t testPeak, int32_t testEnd);
+    void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4);
     uint8_t msg[SERIAL_LENGTH];
         
     uint32_t filtIndex;
@@ -77,7 +86,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
 // ---------- Driver Object ----------
     MAX86174* ppg_sensor;
 
-    HardwareSerial ppgUART;
     
     // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
@@ -100,6 +108,9 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float hpfOutput[72];                      // High-pass filtered output buffer
   float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
   float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
+
+
+  struct ppg_wavelength ppg_wv[4];
 
 
 
@@ -136,11 +147,11 @@ float HP_B[72] = {
    -0.02782340965013,  -0.0304203544025, -0.03361799531323, -0.03753114421097,
    -0.04252232642677, -0.04904049206479,  -0.0579269065995, -0.07080744806139,
    -0.09099353706626,  -0.1273023788969,  -0.2122485375333,  -0.6366139835725,
-     0.6366139835725,   0.2122485375333,   0.1273023788969,  0.09099353706626,
+    0.6366139835725,   0.2122485375333,   0.1273023788969,  0.09099353706626,
     0.07080744806139,   0.0579269065995,  0.04904049206479,  0.04252232642677,
     0.03753114421097,  0.03361799531323,   0.0304203544025,  0.02782340965013,
     0.02559452424089,  0.02376918589096,  0.02207682140593,  0.02071785588736,
-     0.0197319336217,  0.01834042136991,  0.01741812223229,  0.01652656013465,
+    0.0197319336217,  0.01834042136991,  0.01741812223229,  0.01652656013465,
     0.01581478553578,  0.01509645538478,  0.01451266090339,  0.01394555840803,
     0.01341750651131,  0.01292886029757,  0.01249200467444,  0.01206059077225,
     0.01170144070933,  0.01132552876764,   0.0110136857528,  0.01070802045656,

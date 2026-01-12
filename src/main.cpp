@@ -8,77 +8,8 @@
 #include "FreeRTOS.h"
 #include <HardwareSerial.h>
 
-const char* rootCACertificate PROGMEM = R"EOF(
------BEGIN CERTIFICATE-----
-MIIFWjCCA0KgAwIBAgIRALfJ0HkqhR4oKWbI6GfWvNswDQYJKoZIhvcNAQELBQAw
-TzELMAkGA1UEBhMCVVMxEzARBgNVBAoTCkdvb2dsZSBMTEMxJzAlBgNVBAMTHkdv
-b2dsZSBUcnVzdCBTZXJ2aWNlcyBSb290IFI0MB4XDTIzMTExNTAwMDAwMFoXDTI4
-MDExNTAwMDAwMFowTzELMAkGA1UEBhMCVVMxEzARBgNVBAoTCkdvb2dsZSBMTEMx
-JzAlBgNVBAMTHkdvb2dsZSBUcnVzdCBTZXJ2aWNlcyBSb290IFI0MIICIjANBgkq
-hkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA1ZtJ4mdK6LkKBA8btSExXJZzz2yQGZ15
-2pjsOjQ8UdK2L8rJz8fWGVZIr2Njf8k3CGKSHz41F0h4A1n9K9xMbvUvWRrbQi8Z
-psI8hv6fYzF0oyWgtUOj4KUF9SwiUuU2jcZ+F7UpvRDEm5IcznTGUxj1jQZ7dYgQ
-FxrKkeNCbV0vxQW2G6/gnv1RrEq/o2tR4r3k6hWnK4C3+FQO0tAPdEd+bX7gv2rK
-uQJ2OYIUz5UdX3jMShccRjQ8QSY22rf9B77y5aI69nC9N5gEht1TKoX0Ey+TkY+W
-xFbnG1Wob0YzprytU2zFYxqK8K2xG5AY1yD7ydymlp0e0IKYo0SfwXb+1WfC8ZyA
-aA8xBqM5Q1DncAgzYp/q5B6AH1vU2f6AVX9sTDeM1dr6p5fXTwGqZVXvnEDEQyZ/
-YBrGlnQFZe6F+j3H1nB+8VNxG4N3bflvYcOaGZMGvAdMZz+MCyH+cbMBdZjPf8t3
-z7Rlz0Vxue2B2Zf9FZP0Qge0Zq+XWEx7TRZLpfJ0Gv3vTBjyo1E+J6O/0ZikYJEm
-5HhOt7pCN1i1Hbqos6kJmQogWn0kQZK0V+AS6TUK2JvYbd6YyysuM9RIE70CPTvI
-bAp1RfhmE2uD6fBDv4SDFqzGHwvK7f2B7wzVxMb3PUAnDTYe0L9RaxFBRzSXoTgD
-L/jArC6KvvkCAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUMVn9
-iA/7cK/obDvxEH6vC7z4O8MwDgYDVR0PAQH/BAQDAgGGMA0GCSqGSIb3DQEBCwUA
-A4ICAQCNl3FlQW6v3PRx1JZb4yV0Fu2UxAZzTSmTBi9MR7Mw4B8Kz4mR8eT7y4uJ
-ezfO+5myxZBfOmChvR9+DwDPOYplQzQ8RthQhUJXKYzKdnULs0rHwz4MgEyVrCpn
-TQiypDa0OEU2SkYq4eq7O7l2VNRaz6P8T3NYlA0dU2vuvDeKk5mhtY6gUVh2JRbw
-pE5kQdkVupE2bE2w6AO0byMQyx7E0QH4l4mfIX01DHZwZmzC8p66jB0HWZBbhS7B
-FTaD+qU+0WXqVUXb9K+wbp1v92BvqR1UAvt5Bb4wQ1lT/H1M/cZMQ3czR/b6xoeF
-sLJGEbAk9bGHD1dHt5lmuaK+nqhaVvXz9Tgq9kh6Cwl3BtWPeUlUyiMAYz3mU0xz
-eEKT1aIkM0gYUyNacv3GQzENek3Qn3coocHKhxF4ZeRkpG7+I9iB9ZKuxGxr5RhE
-rPkKkHuZXQzF6L8yoMg02k8pRrV1DE7mSKGRCYrf2P/VFvW8zKhffOthMy9mc98b
-yRdzACnCvwW5cufIfUgqZMiOa08rxYCVqqFYNarP0MG4hE4hV2gMth67QTVVtHc2
-69o7J3Ka1QThZ8T/H1RfM5JokvEsmqix2zANkXkZYDU8TegQ7l+DlYX/PZ8HDeE5
-faIPqvH4Xc7D48uV03V+S6nufjPqTwlGR0kJdLEuFTEFWrM0FQ==
------END CERTIFICATE-----
-)EOF";
+#define DEBUG 1
 
-const char* MLrootCACertificate PROGMEM = R"EOF(
------BEGIN CERTIFICATE-----
-MIIFWjCCA0KgAwIBAgIRALfJ0HkqhR4oKWbI6GfWvNswDQYJKoZIhvcNAQELBQAw
-TzELMAkGA1UEBhMCVVMxEzARBgNVBAoTCkdvb2dsZSBMTEMxJzAlBgNVBAMTHkdv
-b2dsZSBUcnVzdCBTZXJ2aWNlcyBSb290IFI0MB4XDTIzMTExNTAwMDAwMFoXDTI4
-MDExNTAwMDAwMFowTzELMAkGA1UEBhMCVVMxEzARBgNVBAoTCkdvb2dsZSBMTEMx
-JzAlBgNVBAMTHkdvb2dsZSBUcnVzdCBTZXJ2aWNlcyBSb290IFI0MIICIjANBgkq
-hkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA1ZtJ4mdK6LkKBA8btSExXJZzz2yQGZ15
-2pjsOjQ8UdK2L8rJz8fWGVZIr2Njf8k3CGKSHz41F0h4A1n9K9xMbvUvWRrbQi8Z
-psI8hv6fYzF0oyWgtUOj4KUF9SwiUuU2jcZ+F7UpvRDEm5IcznTGUxj1jQZ7dYgQ
-FxrKkeNCbV0vxQW2G6/gnv1RrEq/o2tR4r3k6hWnK4C3+FQO0tAPdEd+bX7gv2rK
-uQJ2OYIUz5UdX3jMShccRjQ8QSY22rf9B77y5aI69nC9N5gEht1TKoX0Ey+TkY+W
-xFbnG1Wob0YzprytU2zFYxqK8K2xG5AY1yD7ydymlp0e0IKYo0SfwXb+1WfC8ZyA
-aA8xBqM5Q1DncAgzYp/q5B6AH1vU2f6AVX9sTDeM1dr6p5fXTwGqZVXvnEDEQyZ/
-YBrGlnQFZe6F+j3H1nB+8VNxG4N3bflvYcOaGZMGvAdMZz+MCyH+cbMBdZjPf8t3
-z7Rlz0Vxue2B2Zf9FZP0Qge0Zq+XWEx7TRZLpfJ0Gv3vTBjyo1E+J6O/0ZikYJEm
-5HhOt7pCN1i1Hbqos6kJmQogWn0kQZK0V+AS6TUK2JvYbd6YyysuM9RIE70CPTvI
-bAp1RfhmE2uD6fBDv4SDFqzGHwvK7f2B7wzVxMb3PUAnDTYe0L9RaxFBRzSXoTgD
-L/jArC6KvvkCAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUMVn9
-iA/7cK/obDvxEH6vC7z4O8MwDgYDVR0PAQH/BAQDAgGGMA0GCSqGSIb3DQEBCwUA
-A4ICAQCNl3FlQW6v3PRx1JZb4yV0Fu2UxAZzTSmTBi9MR7Mw4B8Kz4mR8eT7y4uJ
-ezfO+5myxZBfOmChvR9+DwDPOYplQzQ8RthQhUJXKYzKdnULs0rHwz4MgEyVrCpn
-TQiypDa0OEU2SkYq4eq7O7l2VNRaz6P8T3NYlA0dU2vuvDeKk5mhtY6gUVh2JRbw
-pE5kQdkVupE2bE2w6AO0byMQyx7E0QH4l4mfIX01DHZwZmzC8p66jB0HWZBbhS7B
-FTaD+qU+0WXqVUXb9K+wbp1v92BvqR1UAvt5Bb4wQ1lT/H1M/cZMQ3czR/b6xoeF
-sLJGEbAk9bGHD1dHt5lmuaK+nqhaVvXz9Tgq9kh6Cwl3BtWPeUlUyiMAYz3mU0xz
-eEKT1aIkM0gYUyNacv3GQzENek3Qn3coocHKhxF4ZeRkpG7+I9iB9ZKuxGxr5RhE
-rPkKkHuZXQzF6L8yoMg02k8pRrV1DE7mSKGRCYrf2P/VFvW8zKhffOthMy9mc98b
-yRdzACnCvwW5cufIfUgqZMiOa08rxYCVqqFYNarP0MG4hE4hV2gMth67QTVVtHc2
-69o7J3Ka1QThZ8T/H1RfM5JokvEsmqix2zANkXkZYDU8TegQ7l+DlYX/PZ8HDeE5
-faIPqvH4Xc7D48uV03V+S6nufjPqTwlGR0kJdLEuFTEFWrM0FQ==
------END CERTIFICATE-----
-)EOF";
-
-
-const char* feature_endpoint = "https://seambp-post-vitals-n5tnnlmoxq-uc.a.run.app";
-#define PRINTSERIAL 1
 #define SCK_PIN 36
 #define MOSI_PIN 35
 #define MISO_PIN 37
@@ -87,7 +18,7 @@ const char* feature_endpoint = "https://seambp-post-vitals-n5tnnlmoxq-uc.a.run.a
 #define TXPIN 39
 #define PPG_WIN_LEN 1250
 
-#define DEBUG 0
+
 // WiFi Credentials:
 #define ssid "Student5"
 #define password "Go Chargers!"
@@ -145,11 +76,6 @@ QueueHandle_t xPPGQueue;
 void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked);
 uint8_t msg[SERIAL_LENGTH];
 
-const char* ml_endpoint =
-    "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp";
-
-
-
 feature_packet feature_buf[5]; // Length of 5 for now
 ppg_feature_packet ppg_features;
 
@@ -186,28 +112,73 @@ void ppgAcquire(void*);
 void sendML();
 
 ECG myECG;
-HardwareSerial ppgUart(1);
+PPG myPPG;
+
+char debug_mode;
+char ppg_config;
 
 void setup() {
 	
 	Serial.begin(460800);
-	ppgUart.setRxBufferSize(16384);
-	ppgUart.begin(460800, SERIAL_8N1, RXPIN, TXPIN);
 	delay(5000);
 
 	
 	delay(1000);
-	Serial.println("SEAM-BP device online, initializing peripherals...");
+    #if DEBUG
+        Serial.print("Debug mode activated, please enter 'p' or 'f' for Plotting or Feature printing: ");
+        bool done = false;
+        while(!done){
+            if(Serial.available() > 0){
+                debug_mode = Serial.read();
+                switch(debug_mode){
+                    case 'p':
+                        Serial.println("\nEntering serial plotting mode...");
+                        done = true;
+                    break;
+
+                    case 'f':
+                        Serial.println("\nEntering feature mode...");
+                        done = true;
+                    break;
+
+                    default:
+                        Serial.print("\nUnknown input for debug mode, please try again: ");
+                    break;
+                }
+            }
+        }
+        done = false;
+        Serial.print("Please enter a number 1-5 for PPG configuration: ");
+        while(!done){
+            if(Serial.available() > 0){
+                ppg_config = Serial.read();
+                Serial.println(ppg_config);
+                switch(ppg_config){
+                    case '0':
+                    case '1':
+                        Serial.printf("\nEntered configuration: %c, initializing PPG sensor...\n", ppg_config);
+                    break;
+
+                    default:
+                        Serial.print("\nNumber out of range or invalid input, try again: ");
+                    break;
+                }
+            }
+        }
+    #else
+    // Use non-debug configuration once we've found the ideal PPG setup
+        Serial.println("SEAM-BP device online, initializing peripherals...");
+    #endif
+	
 	pinMode(TEST_LED, OUTPUT);
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
-	timer = timerBegin(0, 80, true);
-	// timerAttachInterrupt(timer, &timingISR, true);
-	// timerAlarmWrite(timer, 20000, true);
-	// timerAlarmEnable(timer); // STARTS INTERRUPTS
 
-	myECG.begin(); 
+
+	//myECG.begin();
+
+    myPPG.begin();
 	
 	
 
@@ -218,12 +189,11 @@ void setup() {
 	xPPGMLQueue = xQueueCreate(1, sizeof(float*)); // Do size of 5 for now
 
 	xFeatureQueue = xQueueCreate(5, sizeof(feature_packet)); // Do size of 5 for now
-	//xTaskCreate(connections, "ConnectionTask", 16000, NULL, 5,  &connTask_h); // Go ahead and start connecting/syncing
 	xTaskCreate(process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
 	xTaskCreate(ecgAcquire, "ECGAcquireTask", 4000, NULL, 20, &ecgAcqTask_h);
-	//xTaskCreate(ppgAcquire, "PPGAcquireTask", 12000, NULL, 5, &ppgAcqTask_h);
+	xTaskCreate(ppgAcquire, "PPGAcquireTask", 12000, NULL, 5, &ppgAcqTask_h);
 	
-	attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
+	//attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
 
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
@@ -238,43 +208,25 @@ void setup() {
  int32_t ecgRawSample;
     // Initialize ppg_sample outside the loop so it "remembers" the last value
     // (Sample-and-Hold behavior)
-    float ppg_sample = 0.0; 
+    float ppg_sample = 0.0;
+
 void process(void* param){
    
     
     for(;;){ 
         
-        // Check if new PPG data exists. If so, update our "current" value.
-        // We do this OUTSIDE the ECG loop so we don't block high-speed ECG processing.
-        if(ppgUart.available() > 0){ 
-            // parseFloat will read the next number. 
-            // If multiple samples arrived, this loop ensures we get the latest one.
-            float new_val = ppgUart.parseFloat();
-			
-            // Optional: Basic filter to ignore 0.0 or garbage if needed
-            if(new_val != 0.0) {
-                ppg_sample = new_val;
-            }
-        }
+
+        // Handle debug configurations
+
+        myPPG.update();
 
         // Drain the queue of all ECG samples that arrived during the last 20ms
         while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ 
             
             myECG.update(ecgRawSample);
 
-            #if PRINTSERIAL
-                // Send Every ECG sample. 
-                // We pair it with the 'ppg_sample', which holds the LATEST valid PPG reading.
-                //sendSerialECG(myECG.timestamp, myECG.ml_sample, (int32_t)ppg_sample, 0, 0);
-            #endif
+            
         }
-
-        #if GETFEATURES
-        if(myECG.feature_ready){
-            myECG.feature_ready = false; 
-            xQueueSend(xFeatureQueue, &(myECG.ECG_feature_packet), 0);
-        }
-        #endif
 
         vTaskDelay(pdMS_TO_TICKS(15)); // Wait 20ms before next batch
     }
@@ -294,277 +246,9 @@ void ecgAcquire(void* param){
 	}
 }
 
-void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked){
-  msg[0] = 0x55; // Header
-
-  msg[1] = (uint8_t)(timestamp & 0xFF);
-  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
-  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
-  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
-
-  msg[5] = (uint8_t)(bpf_filt & 0xFF);
-  msg[6] = (uint8_t)((bpf_filt >> 8) & 0xFF);
-  msg[7] = (uint8_t)((bpf_filt >> 16) & 0xFF);
-  msg[8] = (uint8_t)((bpf_filt >> 24) & 0xFF);
-
-  msg[9] = (uint8_t)(raw & 0xFF);
-  msg[10] = (uint8_t)((raw >> 8) & 0xFF);
-  msg[11] = (uint8_t)((raw >> 16) & 0xFF);
-  msg[12] = (uint8_t)((raw >> 24) & 0xFF);
-
-  msg[13] = (uint8_t)(integrated & 0xFF);
-  msg[14] = (uint8_t)((integrated >> 8) & 0xFF);
-  msg[15] = (uint8_t)((integrated >> 16) & 0xFF);
-  msg[16] = (uint8_t)((integrated >> 24) & 0xFF);
-
-  msg[17] = (uint8_t)(marked & 0xFF);
-  msg[18] = (uint8_t)((marked >> 8) & 0xFF);
-  msg[19] = (uint8_t)((marked >> 16) & 0xFF);
-  msg[20] = (uint8_t)((marked >> 24) & 0xFF);
-
-
-  msg[SERIAL_LENGTH-1] = msg[1];
-  for(int i=2; i<SERIAL_LENGTH-1; i++){
-    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
-  }
-
-  Serial.write(msg, SERIAL_LENGTH);
-
-  Serial.flush();
-
-}
-
-void ppgAcquire(void* param){
-    enum ParseState {
-        STATE_SEARCH_HEADER,
-        STATE_READ_LINE,
-        STATE_READ_WINDOW
-    };
-    enum ParseState ppg_state = STATE_SEARCH_HEADER;
-    
-    char rxBuffer[100]; 
-    int rxIndex = 0;
-    int winSampleCount = 0; 
-
-    // --- NEW: Processing Budget ---
-    const int MAX_BYTES_PER_TICK = 32; // Only process 32 bytes per task switch
-    int bytesProcessed = 0;
-
-    for(;;){
-        bytesProcessed = 0; // Reset budget
-
-        // Loop only while we have budget AND data
-        while(ppgUart.available() > 0 && bytesProcessed < MAX_BYTES_PER_TICK){
-            
-            char c = ppgUart.read();
-            bytesProcessed++; // Deduct from budget
-
-            // --- Existing State Machine Logic ---
-            if(c == 'B'){
-                bat_lvl = ppgUart.parseFloat();
-                continue; 
-            }
-
-            switch(ppg_state){
-                case STATE_SEARCH_HEADER:
-                    if(c == 'F'){
-                        ppg_state = STATE_READ_LINE;
-                        rxIndex = 0;
-                    }
-                    else if(c == 'W'){
-                        ppg_state = STATE_READ_WINDOW; 
-                        winSampleCount = 0;
-                        rxIndex = 0;
-                    }
-                break;
-
-                case STATE_READ_LINE:
-                    if(c == '\n'){
-                        rxBuffer[rxIndex] = 0; 
-                        // ... (Your sscanf logic remains here) ...
-                        // If logic is heavy, consider yielding here too
-                         unsigned long long pw, ph, rr_int, ps_t, pm_t, pe_t;
-                        int items = sscanf(rxBuffer, "%llu, %llu, %llu, %llu, %llu, %llu", 
-                                           &pw, &ph, &rr_int, &ps_t, &pm_t, &pe_t);
-                        if(items == 6){
-                            ppg_features.pw = pw; ppg_features.ph = ph;
-                            ppg_features.rr_interval = rr_int; ppg_features.ps_t = ps_t;
-                            ppg_features.pm_t = pm_t; ppg_features.pe_t = pe_t;
-                            xQueueSend(xPPGQueue, &ppg_features, 0);
-                            ppg_state = STATE_SEARCH_HEADER;
-                        }
-                        rxIndex = 0;
-                    } else {
-                        if(rxIndex < 99 && (c != 'F')) rxBuffer[rxIndex++] = c;
-                        else if(rxIndex >= 99) ppg_state = STATE_SEARCH_HEADER;
-                    }
-                break;
-                
-                case STATE_READ_WINDOW:
-                    if(c == '\n'){
-                        rxBuffer[rxIndex] = 0; 
-                        if (winSampleCount < PPG_WIN_LEN) {
-                            ppg_window_buffer[winSampleCount] = atof(rxBuffer);
-                            winSampleCount++;
-                        }
-                        rxIndex = 0; 
-                        if (winSampleCount >= PPG_WIN_LEN) {
-                            ppg_window_ready = true; 
-                            xQueueSend(xPPGMLQueue, &ppg_window_buffer, 0); 
-                            ppg_state = STATE_SEARCH_HEADER;
-                        }
-                    } 
-                    else {
-                        if ((c >= '0' && c <= '9') || c == '.' || c == '-') {
-                            if (rxIndex < 30) rxBuffer[rxIndex++] = c;
-                        }
-                    }
-                break;
-            }
-        }
-        
-        // --- CRITICAL: Yield immediately ---
-        // If we ran out of budget, yield to let ECG run. 
-        // If buffer was empty, wait 5ms.
-        if (ppgUart.available() > 0) {
-            vTaskDelay(1); // Minimal yield (1 tick) to switch context back to ECG
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(5)); // Buffer empty, sleep longer
-        }
-    }
-}
-
-// void connections(void* param){
-// 	uint32_t schedule_counter = 0;
-	
-	
-// 	for(;;){
-
-// 		while(xQueueReceive(xECGMLQueue, &ml_ecg_buf, 100) == pdTRUE){
-// 			// Memcpy the buffer
-// 			Serial.printf("Received ECG ML Data in main code\n");
-// 			ecg_transmit = true;
-// 		}
-
-// 		while(xQueueReceive(xPPGMLQueue, &ml_ppg_buf, 100) == pdTRUE){
-// 			// Memcpy the buffer
-// 			Serial.printf("Received PPG ML Data in main code\n");
-// 			ppg_transmit = true;
-			
-// 		}
-
-// 		while(xQueueReceive(xFeatureQueue, &feature_buf[feature_idx], 0) == pdTRUE){
-            
-//             // 1. Wait safely for matching PPG (1 second timeout)
-//             if(xQueueReceive(xPPGQueue, &ppg_features, pdMS_TO_TICKS(1000)) == pdTRUE){ 
-                
-//                 // --- SUCCESS: Both packets arrived ---
-//                 Serial.printf("Matched PPG! Calculating features.\n");
-                
-//                 // Calculate PTT
-//                 // Note: Using feature_buf[feature_idx] because we haven't incremented yet
-//                 long long diff = (long long)ppg_features.pm_t - (long long)feature_buf[feature_idx].rp_time;
-
-// 				if (diff > 0 && diff < 2000) {
-// 					// Valid PTT
-// 					feature_buf[feature_idx].ptt = (int)diff; // Safe to cast to int now
-// 					Serial.printf("PTT: %lld ms\n", diff);
-// 				} else {
-// 					// Invalid (Negative or Huge)
-// 					feature_buf[feature_idx].ptt = 0;
-// 					Serial.printf("Invalid PTT Diff: %lld ms\n", diff);
-// 				}
-//                 // Store valid data
-// 				Serial.printf("Received ppg features, transmitting...\n");
-// 				Serial.printf("All received features:\n");
-// 				Serial.printf("ECG BPM: %d\n", feature_buf[feature_idx].heart_rate);
-// 				Serial.printf("HRV: %f\n", feature_buf[feature_idx].hrv);
-// 				Serial.printf("R Peak Time: %llu\n", feature_buf[feature_idx].rp_time);
-// 				Serial.printf("PPG PW: %llu\n", ppg_features.pw);
-// 				Serial.printf("PPG PH: %llu\n", ppg_features.ph);
-// 				Serial.printf("PPG RR Interval: %llu\n", ppg_features.rr_interval);
-// 				Serial.printf("PPG PS Time: %llu\n", ppg_features.ps_t);
-// 				Serial.printf("PPG PM Time: %llu\n", ppg_features.pm_t);
-// 				Serial.printf("PPG PE Time: %llu\n", ppg_features.pe_t);
-
-//                 // Debug Prints
-				
-
-
-//             } else {
-//                 // --- FAILURE: ECG arrived, but PPG timed out ---
-//                 //Serial.println("Warning: PPG missing. Marking packet incomplete.");
-                
-//                 // IMPORTANT: Zero out the missing fields so you don't send garbage!
-//                 feature_buf[feature_idx].ptt = 0;
-//             }
-
-//             // 2. Increment Buffer Index
-//             feature_idx = (feature_idx + 1) % 5; 
-//         }
-
-// 		if(ecg_transmit && ppg_transmit){
-// 			// Ready to send ML data
-// 			oneshotML = false;
-// 			Serial.printf("------- Forming JSON/Sending Serial -------\n");
-// 			ecg_transmit = false;
-// 			ppg_transmit = false;
-// 			sendML();
-
-// 		}
-
-// 		vTaskDelay(pdMS_TO_TICKS(200));
-// 	}
-// }
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
-void sendML(){
-	
-	
-}
-
-void sendFeatures(){
-	// Send just ECG for now
-	// Form the JSON!
-	JsonDocument feature_json;
-	int index_to_send = (feature_idx - 1 + 5) % 5;
-	feature_json["timestamp"] = 0;
-	feature_json["heart_rate"] = feature_buf[index_to_send].heart_rate;
-	feature_json["hrv"] = feature_buf[index_to_send].hrv;
-	feature_json["ptt"] = feature_buf[index_to_send].rp_time - ppg_features.pm_t; // Testing
-
-	String body;
-	serializeJson(feature_json, body);
-
-	// Serial.print("Sending json: ");
-	// Serial.println(body);
-
-	WiFiClientSecure client;
-	client.setCACert(rootCACertificate);
-	client.setTimeout(15000);
-	client.setInsecure();
-	client.setHandshakeTimeout(30);
-
-	HTTPClient https;
-	https.begin(client, feature_endpoint);
-	https.addHeader("Content-Type", "application/json");
-  	https.setTimeout(60000);
-
-	Serial.println("\nSending data to /post_vitals...");
-	int code = https.POST(body);
-
-	if (code == HTTP_CODE_OK) {
-		Serial.println("Transmission successful!");
-	} else {
-		Serial.printf("Failed transmission with code: %d ", code);
-		Serial.println(https.errorToString(code));
-	}
-
-	Serial.println("Server response:");
-	Serial.println(https.getString());
-	https.end();
-}
 
 // void IRAM_ATTR timingISR(){ // ISR for handling timing
 // 	digitalWrite(TEST_LED, led_state); // Just blink for now to test timer ISR execution timing
