@@ -107,9 +107,7 @@ void sendFeatures();
 void IRAM_ATTR ecgAcquireISR();
 void process(void*);
 void ecgAcquire(void*); // This is only needed for acquisition of ECG
-void connections(void*);
-void ppgAcquire(void*);
-void sendML();
+
 
 ECG myECG;
 PPG myPPG;
@@ -128,8 +126,8 @@ void setup() {
         Serial.print("Debug mode activated, please enter 'p' or 'f' for Plotting or Feature printing: ");
         bool done = false;
         while(!done){
-            if(Serial.available() > 0){
-                debug_mode = Serial.read();
+            
+                debug_mode = 'p';
                 switch(debug_mode){
                     case 'p':
                         Serial.println("\nEntering serial plotting mode...");
@@ -145,25 +143,23 @@ void setup() {
                         Serial.print("\nUnknown input for debug mode, please try again: ");
                     break;
                 }
-            }
         }
         done = false;
         Serial.print("Please enter a number 1-5 for PPG configuration: ");
         while(!done){
-            if(Serial.available() > 0){
-                ppg_config = Serial.read();
+                ppg_config = '0';
                 Serial.println(ppg_config);
                 switch(ppg_config){
                     case '0':
                     case '1':
                         Serial.printf("\nEntered configuration: %c, initializing PPG sensor...\n", ppg_config);
+						done = true;
                     break;
 
                     default:
                         Serial.print("\nNumber out of range or invalid input, try again: ");
                     break;
                 }
-            }
         }
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
@@ -183,15 +179,14 @@ void setup() {
 	
 
 	// Create RTOS tasks (stack sizes are a guess for now...)
-	xEcgQueue = xQueueCreate(ECG_LEN, sizeof(ecg_features));
-	xPPGQueue = xQueueCreate(1, sizeof(feature_packet));
-	xECGMLQueue = xQueueCreate(1, sizeof(int32_t*)); // Passing pointer now to entire static buffer now
-	xPPGMLQueue = xQueueCreate(1, sizeof(float*)); // Do size of 5 for now
+	// xEcgQueue = xQueueCreate(ECG_LEN, sizeof(ecg_features));
+	// xPPGQueue = xQueueCreate(1, sizeof(feature_packet));
+	// xECGMLQueue = xQueueCreate(1, sizeof(int32_t*)); // Passing pointer now to entire static buffer now
+	// xPPGMLQueue = xQueueCreate(1, sizeof(float*)); // Do size of 5 for now
 
-	xFeatureQueue = xQueueCreate(5, sizeof(feature_packet)); // Do size of 5 for now
-	xTaskCreate(process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
-	xTaskCreate(ecgAcquire, "ECGAcquireTask", 4000, NULL, 20, &ecgAcqTask_h);
-	xTaskCreate(ppgAcquire, "PPGAcquireTask", 12000, NULL, 5, &ppgAcqTask_h);
+	// xFeatureQueue = xQueueCreate(5, sizeof(feature_packet)); // Do size of 5 for now
+	
+	//xTaskCreate(ecgAcquire, "ECGAcquireTask", 4000, NULL, 20, &ecgAcqTask_h);
 	
 	//attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
 
@@ -202,6 +197,7 @@ void setup() {
 		digitalWrite(LED_BUILTIN, LOW);
 		delay(50);
 	}
+	xTaskCreate(process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
   
 }
 
@@ -221,14 +217,14 @@ void process(void* param){
         myPPG.update();
 
         // Drain the queue of all ECG samples that arrived during the last 20ms
-        while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ 
+        // while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ 
             
-            myECG.update(ecgRawSample);
+        //     myECG.update(ecgRawSample);
 
             
-        }
+        // }
 
-        vTaskDelay(pdMS_TO_TICKS(15)); // Wait 20ms before next batch
+        vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
     }
 }
 
