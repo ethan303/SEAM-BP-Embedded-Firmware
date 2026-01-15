@@ -104,11 +104,12 @@ void PPG::update() {
 
         int wl = 0;
 
-        // Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
+         //Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG1:
                 // Handle PPG1 sample
-                //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n"); 
+                //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n");
+
                 wl = 0;
             break;
 
@@ -136,7 +137,7 @@ void PPG::update() {
 
 
         float input = (float)(raw_sample.val);
-        hpfFilter(wavelengths[wl], input);               // Apply high-pass filter first (removes baseline drift)
+        hpfFilter(wavelengths[wl], raw_sample.val);               // Apply high-pass filter first (removes baseline drift)
         lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
 
         
@@ -182,7 +183,7 @@ void PPG::hpfFilter(ppg_wavelength &wl, float input) {
     // Apply high-pass filter on raw samples
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += HP_B[i] * wl.history[i];
+        sum += PPG_HPF_NEW[i] * wl.history[i];
     }
     wl.hpfOutput[0] = sum;
 }
@@ -202,7 +203,7 @@ void PPG::lpfFilter(ppg_wavelength &wl) {
     // Apply low-pass filter on HPF output
     float sum = 0;
     for (int i = 0; i < numCoefficients; i++) {
-        sum += LP_B[i] * wl.hpfHistory[i];
+        sum += PPG_LPF_NEW[i] * wl.hpfHistory[i];
     }
     wl.filteredSample[0] = sum;
 

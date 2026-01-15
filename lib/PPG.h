@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
+#include "ppg_lpf_250hz_new.h"
+#include "ppg_hpf_250hz_new.h"
 
 #define SERIAL_LENGTH 18
 #ifndef PPG_H
@@ -25,10 +27,10 @@ struct PPG_Features {
 
 struct ppg_wavelength {
     uint64_t timestamp;
-    int32_t history[72];
-    int32_t hpfOutput[72];
-    int32_t hpfHistory[72];
-    int32_t filteredSample[72];
+    float history[73];
+    float hpfOutput[73];
+    float hpfHistory[73];
+    float filteredSample[73];
 };
 
     
@@ -91,7 +93,7 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
    volatile uint32_t numSamp = 0;              // Total samples read all tags
    const uint16_t fs = 250;                 // Sampling frequency in Hz
    const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms
-   const uint16_t numCoefficients = 72;     // Number of FIR filter coefficients
+   const uint16_t numCoefficients = 73;     // Number of FIR filter coefficients
    static const uint16_t NA = 3;
    float maxDiff;                         // Peak variable for showing on debugging plots
    
