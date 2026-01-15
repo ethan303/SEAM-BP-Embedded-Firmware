@@ -72,7 +72,10 @@
 #define MAX86174_DRVB_LED4 0b00001100
 
 // MEASURE AVG SELECTION
-#define MAX86174_MEAS_AVER_2 0b00000010     // number of LED pulses = 4
+#define MAX86174_MEAS_AVER_0 0b00000000     // number of LED pulses = 4
+#define MAX86174_MEAS_TINT 0b00011000     // maximum integration time
+#define LED_SETTLING 0b00001000
+#define PD_SETTLING 0b11100000
 // ------------------------------------------------------ 
 
 // For System Config 1
@@ -274,7 +277,7 @@ private:
     void writeRegister8(uint8_t address, uint8_t reg, uint8_t value);
     byte getReadPointer();
     byte getWritePointer();
-    int num_active_channels = 2;        // change from 1 to 3 so that we are reading from 3 LEDs ? 
+    int num_active_channels = 1;        // change from 1 to 3 so that we are reading from 3 LEDs ? 
 };
 
 

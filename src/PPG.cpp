@@ -104,85 +104,40 @@ void PPG::update() {
 
         int wl = 0;
 
-        switch(ppg_config){
-            case '0': // Using PD0 (PPG1)
-                //Serial.printf("Sample tag: %d\n", raw_sample.tag);
-                switch(raw_sample.tag){
-                    case MAX86174_TAG_MEAS1_PPG1:
-                        // Handle PPG1 sample
-                        //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n");
-                        for(int i = 72 - 1; i > 0; i--){
-                            wavelengths[0].history[i] = wavelengths[0].history[i-1];
-                        }
-                        wavelengths[0].history[0] = raw_sample.val;
-                        
-                        wl = 0;
-                    break;
-
-                    case MAX86174_TAG_MEAS2_PPG1:
-                        // Handle PPG2 sample
-                        //Serial.printf("MEAS2_PPG1 SAMPLE DETECTED\n");
-                        for(int i = 72 - 1; i > 0; i--){
-                            wavelengths[1].history[i] = wavelengths[1].history[i-1];
-                        }
-                        wavelengths[1].history[0] = raw_sample.val;
-                        wl = 1;
-                    break;
-
-                    case MAX86174_TAG_MEAS3_PPG1:
-                        // Handle PPG3 sample
-                        //Serial.printf("MEAS3_PPG1 SAMPLE DETECTED\n");
-                        for(int i = 72 - 1; i > 0; i--){
-                            wavelengths[2].history[i] = wavelengths[2].history[i-1];
-                        }
-                        wavelengths[2].history[0] = raw_sample.val;
-                        wl = 2;
-                    break;
-
-                    case MAX86174_TAG_MEAS4_PPG1:
-                        // Handle PPG4 sample
-                        //Serial.printf("MEAS4_PPG1 SAMPLE DETECTED\n");
-                        wl = 3;
-                    break;
-                    default:
-                    break;
-                }
+        // Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
+        switch(raw_sample.tag){
+            case MAX86174_TAG_MEAS1_PPG1:
+                // Handle PPG1 sample
+                //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n"); 
+                wl = 0;
             break;
 
-            case '1': // Using PD1 (PPG2)
-                switch(raw_sample.tag){
-                    case MAX86174_TAG_MEAS1_PPG2:
-                        // Handle PPG1 sample
-                        wl = 0;
-                    break;
-
-                    case MAX86174_TAG_MEAS2_PPG2:
-                        // Handle PPG2 sample
-                        wl = 1;
-                    break;
-
-                    case MAX86174_TAG_MEAS3_PPG2:
-                        // Handle PPG3 sample
-                        wl = 2;
-                    break;
-
-                    case MAX86174_TAG_MEAS4_PPG2:
-                        // Handle PPG4 sample
-                        wl = 3;
-                    break;
-
-                    default:
-                    break;
-                }
+            case MAX86174_TAG_MEAS2_PPG1:
+                // Handle PPG2 sample
+                //Serial.printf("MEAS2_PPG1 SAMPLE DETECTED\n");
+                wl = 1;
             break;
 
+            case MAX86174_TAG_MEAS3_PPG1:
+                // Handle PPG3 sample
+                //Serial.printf("MEAS3_PPG1 SAMPLE DETECTED\n");
+                wl = 2;
+            break;
+
+            case MAX86174_TAG_MEAS4_PPG1:
+                // Handle PPG4 sample
+                //Serial.printf("MEAS4_PPG1 SAMPLE DETECTED\n");
+                wl = 3;
+            break;
             default:
             break;
         }
 
+
+
         float input = (float)(raw_sample.val);
-        // hpfFilter(wavelengths[wl], input);               // Apply high-pass filter first (removes baseline drift)
-        // lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
+        hpfFilter(wavelengths[wl], input);               // Apply high-pass filter first (removes baseline drift)
+        lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
 
         
         #if DEBUG == 1

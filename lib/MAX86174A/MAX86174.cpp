@@ -47,21 +47,21 @@ void MAX86174::setup()
 {
 
     delay(10);
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00001001); // Reset Device,
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00000001); // Reset Device,
     delay(10);
 
-    // Clock frequency select - 250 Hz (2^15 / 83 = 250 Hz)
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00001000); // Disable PPG2 POWER DOWN
+
+    // Frame Rate Configuration - 125 Hz
     writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0x00);
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x00);
-    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x83);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x01);
+    writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x06);
 
 
     writeRegister8(_i2caddr, MAX86174_FIFO_CONFIG_2, MAX86174_BM_FIFO_FLUSH);
 
     // CONFIG SETUP
-     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS3_EN);     // Enable Measurement 1, 2, 3, and 4
-     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_ALC_DISABLE);       // Disable ALC
-
+     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN);     // Enable Measurement 1
     
      /*
      Map: 
@@ -71,32 +71,49 @@ void MAX86174::setup()
      LED3 => LED3_DRV
      LED5 => LED1_DRV
      
+     Flex board 2,
+     670nm => LED4_DRV <- SHORTED
+     770nm => LED4_DRV <- TO THIS
+     810nm => LED3_DRV
+     850nm => LED2_DRV
+     950nm => LED1_DRV
+
      */
-            // CONFIG SETUP 2: ALL 4 LEDS, PD1 to PPG1 
-            // MEAS1, LED1 DRVA = 0x0, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
             
-            writeRegister8(_i2caddr, MAX86174_MEAS1_SEL, MAX86174_DRVA_LED1);                                                       // AMB[6] = 0 | DRVA = 0x0 = LED1
-            writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_2);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-            writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
+     
+        writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  (0<<2) + 1); // AMB = 0, DRVa = 0
+    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, (0x2 << 6) + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
+    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN); // Enable Measurement 1
+     
+            // CONFIG SETUP 2: 
+            // MEAS1, LED1 DRVA = 0x0, PDSEL = PD1 to PPG1 and PD2 to PPG2 (shutdown) = 0x2
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_SEL, MAX86174_DRVA_LED2); // Drives 950nm                                                     // AMB[6] = 0 | DRVA = 0x0 = LED1
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, MAX86174_BM_MEAS_PDSEL + MAX86174_MEAS_AVER_0);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
+            // //writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, PD_SETTLING + LED_SETTLING); // MIN Settling time, PD/LED 
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, 0x48); // 12.0 micros LED settling time, 16.1 micros PD settling time
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+            // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
 
             // MEAS2, LED2 DRVA = 0x1, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
-            writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, MAX86174_DRVA_LED2);                                                       // AMB[6] = 0 | DRVA = 0x1 = LED2
-            writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_2);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-            writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, MAX86174_DRVA_LED2);  // Drives 850nm                                                   // AMB[6] = 0 | DRVA = 0x1 = LED2
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_0);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, PD_SETTLING + LED_SETTLING); // MIN Settling time, PD/LED 
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+            // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
 
-            // MEAS3, LED3 DRVA = 0x2, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
-            writeRegister8(_i2caddr, MAX86174_MEAS3_SEL, MAX86174_DRVA_LED3);                                                       // AMB[6] = 0 | DRVA = 0x2 = LED3
-            writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_2);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-            writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            writeRegister8(_i2caddr, MAX86174_MEAS3_LEDB_CURRENT, 100);
+            // // MEAS3, LED3 DRVA = 0x2, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_SEL, MAX86174_DRVA_LED3);    // Drives 810nm                                                      // AMB[6] = 0 | DRVA = 0x2 = LED3
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_0);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_3, PD_SETTLING + LED_SETTLING); // MIN Settling time, PD/LED 
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
+            // writeRegister8(_i2caddr, MAX86174_MEAS3_LEDB_CURRENT, 100);
 
             // NOT ON MY BOARD CURRENTLY ******** ORIGINAL BOARD SETUP LED1 NOT ON HERE
             // MEAS4, LED4 DRVA = 0x3, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
@@ -118,7 +135,7 @@ void MAX86174::setup()
     // Check FIFO pointers after sync
     auto readPtr_after = getReadPointer();
     auto writePtr_after = getWritePointer();
-   // Serial.printf("[MAX86174] FIFO after SYNC: ReadPtr=%d, WritePtr=%d\n", readPtr_after, writePtr_after);
+    Serial.printf("[MAX86174] FIFO after SYNC: ReadPtr=%d, WritePtr=%d\n", readPtr_after, writePtr_after);
     
     printConfig();
     status();
@@ -133,17 +150,17 @@ void MAX86174::printConfig() {
     auto meas1_cfg2= readRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2);
     auto meas1_cfg3= readRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3);
     auto meas1_cfg4= readRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_4);
-    // auto meas1_cfg4= readRegister8(_i2caddr, MAX86174_MEAS1_SEL);
-   // Serial.println("-----------------------------------");
-   // Serial.printf("scfg1:0x%x\n", sys_cfg_1);
-    Serial.printf("scfg2:0x%x\n", sys_cfg_2);
-   // Serial.printf("scfg3:0x%x\n", sys_cfg_3);
-   // Serial.printf("m1sel:0x%x\n", meas1_sel);
-   // Serial.printf("m1cg1:0x%x\n", meas1_cfg1);
-   // Serial.printf("m1cg2:0x%x\n", meas1_cfg2);
-   // Serial.printf("m1cg3:0x%x\n", meas1_cfg3);
-   // Serial.printf("m1cg4:0x%x\n", meas1_cfg4);
-   // Serial.println("-----------------------------------");
+    //  auto meas1_cfg4= readRegister8(_i2caddr, MAX86174_MEAS1_SEL);
+    Serial.println("-----------------------------------");
+    Serial.printf("0x11 - SYS_CONFIG1:0x%x\n", sys_cfg_1);
+    Serial.printf("0x12 - SYS_CONFIG2:0x%x\n", sys_cfg_2);
+    Serial.printf("0x13 - SYS_CONFIG3:0x%x\n", sys_cfg_3);
+    Serial.printf("0x20 - MEAS1SEL:0x%x\n", meas1_sel);
+    Serial.printf("0x21 - MEAS1_CONFIG1:0x%x\n", meas1_cfg1);
+    Serial.printf("0x22 - MEAS1_CONFIG2:0x%x\n", meas1_cfg2);
+    Serial.printf("0x23 - MEAS1_CONFIG3:0x%x\n", meas1_cfg3);
+    Serial.printf("0x24 - MEAS1_CONFIG4:0x%x\n", meas1_cfg4);
+    Serial.println("-----------------------------------");
 
 
     
@@ -159,7 +176,7 @@ uint8_t MAX86174::status() {
 
     if (MAX_DEBUG && (now - lastPrintTime >= 1000)) {
         lastPrintTime = now;
-     //   Serial.printf("Status Reg 1: 0x%x, Status Reg 2: 0x%x\n", status1, status2);
+        Serial.printf("Status Reg 1: %02X, Status Reg 2: %02X\n", status1, status2);
     }
 
     return status1;
@@ -193,14 +210,16 @@ uint16_t MAX86174::check() {
             Serial.println("[MAX86174::check] FIFO stuck: A_FULL but pointers=0. Resetting...");
             writeRegister8(_i2caddr, MAX86174_FIFO_CONFIG_2, MAX86174_BM_FIFO_FLUSH | MAX86174_BM_FIFO_STAT_CLEAR);
             delay(10);
-            readRegister8(_i2caddr, MAX86174_STATUS_1);
+            auto status1_FIFO = readRegister8(_i2caddr, MAX86174_STATUS_1);
+            Serial.printf("Status after FIFO reset: 0x%X\n", status1_FIFO);
             lastStuckClear = millis();
+            //Serial.println(lastStuckClear);
         }
     }
     
-    status();
-    // Serial.println("CHECK");
-    // Serial.printf("%d, %d, Pointers! Yay!\n", readPointer, writePointer);
+    //status(); /// 1000_0001
+  //   Serial.println("CHECK");
+   //  Serial.printf("%d, %d, Pointers! Yay!\n", readPointer, writePointer);
 
     int numberOfSamples = 0;
 
@@ -214,6 +233,11 @@ uint16_t MAX86174::check() {
     //We now have the number of readings, now calc bytes to read
     //For this example we are just doing Red and IR (3 bytes each)
     int bytesLeftToRead = numberOfSamples * num_active_channels * 3;
+    //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
+
+    // Always read in groups of 3 bytes
+    uint8_t fifo_test[3];
+    
 
     //Get ready to read a burst of data from the FIFO register
     _i2cPort->beginTransmission(_i2caddr);
@@ -223,8 +247,10 @@ uint16_t MAX86174::check() {
     //We may need to read as many as 288 bytes so we read in blocks no larger than I2C_BUFFER_LENGTH
     //I2C_BUFFER_LENGTH changes based on the platform. 64 bytes for SAMD21, 32 bytes for Uno.
     //Wire.requestFrom() is limited to BUFFER_LENGTH which is 32 on the Uno
+    //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
     while (bytesLeftToRead > 0)
     {
+        //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
       int toGet = bytesLeftToRead;
       if (toGet > I2C_BUFFER_LENGTH)
       {
@@ -266,6 +292,7 @@ uint16_t MAX86174::check() {
         ppg_sample current_sample;
         current_sample.val = tempLong;
         current_sample.tag = tempTag;
+
 
         if (tempTag != MAX86174_TAG_MARK_INVALID)
         samples.push_back(current_sample);
