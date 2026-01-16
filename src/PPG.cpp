@@ -11,11 +11,9 @@ PPG::PPG(){
     ppg_sensor = new MAX86174(5,18);
 
     for (int w = 0; w < NUM_WAVELENGTHS; w++) {
-    for (int i = 0; i < 72; i++) {
+    for (int i = 0; i < NB; i++) {
         wavelengths[w].history[i] = 0;
-        wavelengths[w].hpfHistory[i] = 0;
-        wavelengths[w].hpfOutput[i] = 0;
-        wavelengths[w].filteredSample[i] = 0;
+        wavelengths[w].lpfOutput[i] = 0;
     }
 }
     
@@ -102,32 +100,32 @@ void PPG::update() {
        // historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
       //  filtIndex++;
 
-        int wl = 0;
+        int wl = -1;
 
          //Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
         switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG1:
+            case MAX86174_TAG_MEAS1_PPG1: // 950nm on PD6 (PD1 on chip)
                 // Handle PPG1 sample
                 //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n");
 
                 wl = 0;
             break;
 
-            case MAX86174_TAG_MEAS2_PPG1:
+            case MAX86174_TAG_MEAS2_PPG2: // 850nm on PD2 (PD2 on chip)
                 // Handle PPG2 sample
                 //Serial.printf("MEAS2_PPG1 SAMPLE DETECTED\n");
                 wl = 1;
             break;
 
-            case MAX86174_TAG_MEAS3_PPG1:
+            case MAX86174_TAG_MEAS3_PPG2: // 810nm on PD2 (PD2 on chip)
                 // Handle PPG3 sample
                 //Serial.printf("MEAS3_PPG1 SAMPLE DETECTED\n");
                 wl = 2;
             break;
 
-            case MAX86174_TAG_MEAS4_PPG1:
+            case MAX86174_TAG_MEAS4_PPG2: // 670 & 770nm shorted on PD2 (PD2 on chip)
                 // Handle PPG4 sample
-                //Serial.printf("MEAS4_PPG1 SAMPLE DETECTED\n");
+                //Serial.printf("MEAS4_PPG2 SAMPLE DETECTED\n");
                 wl = 3;
             break;
             default:
@@ -135,21 +133,41 @@ void PPG::update() {
         }
 
 
-
-        float input = (float)(raw_sample.val);
-        hpfFilter(wavelengths[wl], raw_sample.val);               // Apply high-pass filter first (removes baseline drift)
-        lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
+        if(wl != -1){
+            float input = (float)(raw_sample.val);
+            lpFilter(wavelengths[wl], input);
+            #if DEBUG == 1
+            if(debug_mode == 'p'){
+                    sendSerial((int32_t)wavelengths[0].lpfOutput[0],
+                    (int32_t)wavelengths[1].lpfOutput[0], 
+                    (int32_t)wavelengths[2].lpfOutput[0],
+                    (int32_t)wavelengths[3].lpfOutput[0]);
+            }
+            #endif 
+        }
+        
+        // hpfFilter(wavelengths[wl], raw_sample.val);               // Apply high-pass filter first (removes baseline drift)
+        // lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
 
         
-        #if DEBUG == 1
-            if(debug_mode == 'p'){
-                    sendSerial((int32_t)wavelengths[0].history[0],
-                    (int32_t)wavelengths[1].history[0], 
-                    (int32_t)wavelengths[2].history[0],
-                    (int32_t)wavelengths[3].history[0]);
-            }
-        #endif 
+        
     }
+}
+
+void PPG::lpFilter(ppg_wavelength &wl, float input){
+    // Shift history buffer (raw input samples)
+    for (int i = NB - 1; i > 0; i--) {
+        wl.history[i] = wl.history[i - 1];
+        wl.lpfOutput[i] = wl.lpfOutput[i - 1];
+    }
+    wl.history[0] = input;
+
+    // Apply band-pass filter on raw samples
+    float sum = 0;
+    for (int i = 0; i < NB; i++) {
+        sum += B[i] * wl.history[i];
+    }
+    wl.lpfOutput[0] = sum;
 }
 
 
@@ -165,52 +183,6 @@ uint16_t PPG::checkSamples() {
 
 bool PPG::empty(){
     return ppg_sensor->samples.empty();
-}
-
-
-void PPG::hpfFilter(ppg_wavelength &wl, float input) {
-    // Shift history buffer (raw input samples)
-    for (int i = numCoefficients - 1; i > 0; i--) {
-        wl.history[i] = wl.history[i - 1];
-    }
-    wl.history[0] = input;
-
-    // Shift HPF output buffer
-    for (int i = numCoefficients - 1; i > 0; i--) {
-        wl.hpfOutput[i] = wl.hpfOutput[i - 1];
-    }
-
-    // Apply high-pass filter on raw samples
-    float sum = 0;
-    for (int i = 0; i < numCoefficients; i++) {
-        sum += PPG_HPF_NEW[i] * wl.history[i];
-    }
-    wl.hpfOutput[0] = sum;
-}
-
-void PPG::lpfFilter(ppg_wavelength &wl) {
-    // Shift LPF history buffer (HPF output samples)
-    for (int i = numCoefficients - 1; i > 0; i--) {
-        wl.hpfHistory[i] = wl.hpfHistory[i - 1];
-    }
-    wl.hpfHistory[0] = wl.hpfOutput[0];  // Use latest HPF output as LPF input
-
-    // Shift LPF output buffer
-    for (int i = numCoefficients - 1; i > 0; i--) {
-        wl.filteredSample[i] = wl.filteredSample[i - 1];
-    }
-
-    // Apply low-pass filter on HPF output
-    float sum = 0;
-    for (int i = 0; i < numCoefficients; i++) {
-        sum += PPG_LPF_NEW[i] * wl.hpfHistory[i];
-    }
-    wl.filteredSample[0] = sum;
-
-   // if (!capturingWindow) {
-   //     windowBuffer[windowIndex] = filteredSample[0];
-   //     windowIndex = (windowIndex + 1) % WINDOW_SIZE;
-   // }
 }
 
 

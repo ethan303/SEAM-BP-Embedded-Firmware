@@ -1,7 +1,5 @@
 #include <Arduino.h>
 #include "WiFi.h"
-#include "WiFiClientSecure.h"
-#include <HTTPClient.h>
 #include "time.h"
 #include "../lib/ECG.h"	// include library for ECG
 #include "../lib/PPG.h"
@@ -202,47 +200,6 @@ void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 // 	current_time.ms += 20;
 // }
 
-
-void wifiInit(){
-	// Serial.print("Connecting to WiFi network..");
-	// WiFi.begin(ssid, password);
-	// vTaskDelay(pdMS_TO_TICKS(3000)); // Delay
-	// if(WiFi.status() != WL_CONNECTED){
-	// 	// Connection failed, schedule another one
-	// 	Serial.printf("Connection failed, retrying later...\n");
-	// 	wifi_reconnect = true;
-	// } else {
-	// 	Serial.print("Connected!\n");
-	// }
-	
-}
-
-
-void timeSync(){
-	// Synchronize time
-	Serial.print("Getting local time from server...");
-	configTime((-5*3600), 0, ntpServer);
-	struct tm time_info;
-	time_t curr_time;
-	// 10 retries to get local time from server
-	for(int i=0; i<10; i++){
-		if(getLocalTime(&time_info)){
-			time(&curr_time);
-			while(curr_time < 100000){
-				time(&curr_time);
-				delay(1000);
-			}
-			Serial.printf("Time synced.\n");
-			current_time = (uint64_t)curr_time * 1000; // Convert to ms
-			init_sync = true;
-			return;
-		} else {
-			delay(500);
-			Serial.print(".");
-		}
-	}
-	Serial.printf("Error: Failed to sync time\n");
-}
 
 
 
