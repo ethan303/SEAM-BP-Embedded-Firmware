@@ -14,30 +14,11 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-#define RXPIN 38 // Main controller will only be receiving
-#define TXPIN 39
-#define PPG_WIN_LEN 1250
-
 
 // WiFi Credentials:
 #define ssid "Student5"
 #define password "Go Chargers!"
-const char* ntpServer = "pool.ntp.org";
-bool led_state = false;
-bool led_state2 = false;
-bool wifi_reconnect = false;
-uint32_t feature_idx = 0;
-float bat_lvl = 0;
-int32_t* mlECG_start_ptr = NULL;
-float* mlPPG_start_ptr = NULL;
-float ppg_window_buffer[PPG_WIN_LEN];
-volatile bool ppg_window_ready = false;
 
-
-bool oneshotML = true;
-
-bool ppg_transmit = false;
-bool ecg_transmit = false;
 
 struct ecg_features {
 	int32_t heart_rate;
@@ -64,15 +45,7 @@ struct ppg_feature_packet {
   unsigned long long pm_t; // Take PM time for PTT
   unsigned long long pe_t;
 };
-TaskHandle_t ecgAcqTask_h;
-TaskHandle_t procTask_h;
-TaskHandle_t connTask_h;
-TaskHandle_t ppgAcqTask_h;
-QueueHandle_t xEcgQueue;
-QueueHandle_t xFeatureQueue; // comes from procTask to connectionTask
-QueueHandle_t xECGMLQueue;
-QueueHandle_t xPPGMLQueue;
-QueueHandle_t xPPGQueue;
+
 void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked);
 uint8_t msg[SERIAL_LENGTH];
 
@@ -87,23 +60,13 @@ struct timing_t {
 	uint16_t ms = 0;
 };
 
-hw_timer_t* timer = NULL;
-unsigned long long current_time;
-struct ecg_features ecg_params;
-uint32_t start_time;
-uint32_t total_time;
-uint8_t delay_ecg;
-bool show_time = false;
-bool check_data = false;
-bool init_sync = false;
-int32_t ml_ecg_buf[1250];
-float ml_ppg_buf[1250];
+
+TaskHandle_t procTask_h;
 
 
 void wifiInit();
 void timeSync();
 void sendFeatures();
-//void IRAM_ATTR timingISR();
 void IRAM_ATTR ecgAcquireISR();
 void process(void*);
 void ecgAcquire(void*); // This is only needed for acquisition of ECG
@@ -176,20 +139,6 @@ void setup() {
 
     myPPG.begin();
 	
-	
-
-	// Create RTOS tasks (stack sizes are a guess for now...)
-	// xEcgQueue = xQueueCreate(ECG_LEN, sizeof(ecg_features));
-	// xPPGQueue = xQueueCreate(1, sizeof(feature_packet));
-	// xECGMLQueue = xQueueCreate(1, sizeof(int32_t*)); // Passing pointer now to entire static buffer now
-	// xPPGMLQueue = xQueueCreate(1, sizeof(float*)); // Do size of 5 for now
-
-	// xFeatureQueue = xQueueCreate(5, sizeof(feature_packet)); // Do size of 5 for now
-	
-	//xTaskCreate(ecgAcquire, "ECGAcquireTask", 4000, NULL, 20, &ecgAcqTask_h);
-	
-	//attachInterrupt(digitalPinToInterrupt(DRDY_PIN), ecgAcquireISR, FALLING);
-
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
 		digitalWrite(LED_BUILTIN, HIGH);
@@ -228,21 +177,6 @@ void process(void* param){
     }
 }
 
-void ecgAcquire(void* param){
-	const TickType_t xBlockTime = pdMS_TO_TICKS(500);
-	uint32_t ulNotifiedValue;
-	for(;;){ // Do safe SPI transaction here when awoken from ISR
-		ulNotifiedValue = ulTaskNotifyTake(pdFALSE, xBlockTime);
-		if(ulNotifiedValue > 0){ // woke up due to an isr?
-			ADS1293::Samples ecg_data = myECG.ecg->getECGData();
-			if(ecg_data.ok){
-				xQueueSend(xEcgQueue, &(ecg_data.ch1), 0);
-			}
-		}
-	}
-}
-
-
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
 
@@ -268,26 +202,18 @@ void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 // 	current_time.ms += 20;
 // }
 
-void IRAM_ATTR ecgAcquireISR(){ // ISR for ECG acquisition at 400Hz
-	// DO NOT do SPI transactions in ISR. Instead, wake high priority task
-	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-	vTaskNotifyGiveFromISR(ecgAcqTask_h, &xHigherPriorityTaskWoken);
-	portYIELD_FROM_ISR(xHigherPriorityTaskWoken); // Called if acqTask is higher priority
-}
-
-
 
 void wifiInit(){
-	Serial.print("Connecting to WiFi network..");
-	WiFi.begin(ssid, password);
-	vTaskDelay(pdMS_TO_TICKS(3000)); // Delay
-	if(WiFi.status() != WL_CONNECTED){
-		// Connection failed, schedule another one
-		Serial.printf("Connection failed, retrying later...\n");
-		wifi_reconnect = true;
-	} else {
-		Serial.print("Connected!\n");
-	}
+	// Serial.print("Connecting to WiFi network..");
+	// WiFi.begin(ssid, password);
+	// vTaskDelay(pdMS_TO_TICKS(3000)); // Delay
+	// if(WiFi.status() != WL_CONNECTED){
+	// 	// Connection failed, schedule another one
+	// 	Serial.printf("Connection failed, retrying later...\n");
+	// 	wifi_reconnect = true;
+	// } else {
+	// 	Serial.print("Connected!\n");
+	// }
 	
 }
 
