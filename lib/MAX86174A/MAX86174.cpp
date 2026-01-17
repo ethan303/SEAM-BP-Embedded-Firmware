@@ -87,7 +87,7 @@ void MAX86174::setup()
 
     // 850 nm -> on PD2 (PD2, so PPG2 with config): LED2_DRV, GET MEAS2_PPG2
     writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  1); // AMB = 0, DRVa = 2
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
     writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  150); // 25 Milliamps with range set to 1 (AND THIS TO 100)
@@ -108,7 +108,7 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS4_LEDB_CURRENT, 100);
     
 
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS3_EN + MAX86174_BM_MEAS4_EN);
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS3_EN);
     
      
             // CONFIG SETUP 2: 

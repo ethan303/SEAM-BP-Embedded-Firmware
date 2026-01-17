@@ -2,7 +2,6 @@
 #define ECG_H
 
 #include <Arduino.h>
-#include "protocentral_ads1293.h"
 #include "pt_bpf_200hz.h"
 #include "ecg_lpf_400hz.h"
 #include "ArduinoJson.h"
@@ -67,7 +66,6 @@ struct ecg_feature_packet {
     int32_t rawSample; // Latest raw ECG sample
 
     // Driver Object
-    ads1293* ecg;
     volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
     void pushSample(int32_t);
 
