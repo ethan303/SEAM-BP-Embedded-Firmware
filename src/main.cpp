@@ -4,70 +4,42 @@
 #include "../lib/ECG.h"	// include library for ECG
 #include "../lib/PPG.h"
 #include "FreeRTOS.h"
-#include <HardwareSerial.h>
+#include "PubSubClient.h"
 
 #define DEBUG 1
-
-#define SCK_PIN 36
-#define MOSI_PIN 35
-#define MISO_PIN 37
 #define TEST_LED 11
 
 // WiFi Credentials:
-#define ssid "Student5"
-#define password "Go Chargers!"
+#define ssid "Casa de Willis"
+#define password ""
 
-
-struct ecg_features {
-	int32_t heart_rate;
-	float rr_interval;
-	uint32_t r_peak_time;
-	int32_t r_peak_amplitude;
-	int32_t bl_amplitude;
-	int32_t j_point_amplitude;
-	float hrv;
-};
-
-struct feature_packet {
-  int32_t heart_rate;
-  float hrv;
-  unsigned long long ptt; // Put dummy value in for PTT now
-  uint64_t rp_time;
-};
-
-struct ppg_feature_packet {	
-  unsigned long long pw;
-  unsigned long long ph;
-  unsigned long long rr_interval;
-  unsigned long long ps_t;
-  unsigned long long pm_t; // Take PM time for PTT
-  unsigned long long pe_t;
-};
+// MQTT Credentials:
+#define broker_id "192.168.30.119"
+#define broker_port 1883
 
 void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked);
 uint8_t msg[SERIAL_LENGTH];
 
-feature_packet feature_buf[5]; // Length of 5 for now
-ppg_feature_packet ppg_features;
-
-enum MAIN_STATE {INIT, READY, RUN};
-struct timing_t {
-	uint8_t hour = 0;
-	uint8_t min = 0;
-	uint8_t sec = 0;
-	uint16_t ms = 0;
-};
-
-
 TaskHandle_t procTask_h;
+TaskHandle_t connTask_h;
 
+// Connection Variables:
+bool wifi_connected = false;
+bool mqtt_connected = false;
+bool ble_connected = false;
+uint32_t wifi_retry_tick = 0;
+uint32_t mqtt_retry_tick = 0;
+uint32_t ble_retry_tick = 0;
 
+// Connection initialization
 void wifiInit();
+void mqttInit();
+void bleInit();
+
 void timeSync();
-void sendFeatures();
 void IRAM_ATTR ecgAcquireISR();
-void process(void*);
-void ecgAcquire(void*); // This is only needed for acquisition of ECG
+void task_process(void*);
+void task_connections(void*); // Maintains WiFi, MQTT and BLE connections
 
 
 ECG myECG;
@@ -78,11 +50,8 @@ char ppg_config;
 
 void setup() {
 	
-	Serial.begin(460800);
+	Serial.begin(115200);
 	delay(5000);
-
-	
-	delay(1000);
     #if DEBUG
         Serial.print("Debug mode activated, please enter 'p' or 'f' for Plotting or Feature printing: ");
         bool done = false;
@@ -105,23 +74,6 @@ void setup() {
                     break;
                 }
         }
-        done = false;
-        Serial.print("Please enter a number 1-5 for PPG configuration: ");
-        while(!done){
-                ppg_config = '0';
-                Serial.println(ppg_config);
-                switch(ppg_config){
-                    case '0':
-                    case '1':
-                        Serial.printf("\nEntered configuration: %c, initializing PPG sensor...\n", ppg_config);
-						done = true;
-                    break;
-
-                    default:
-                        Serial.print("\nNumber out of range or invalid input, try again: ");
-                    break;
-                }
-        }
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SEAM-BP device online, initializing peripherals...");
@@ -131,8 +83,12 @@ void setup() {
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
-
-
+    
+    wifi_init();
+    if(WiFi.status() == WL_CONNECTED){
+        mqtt_init();
+    }
+    
 	//myECG.begin();
 
     myPPG.begin();
@@ -144,39 +100,47 @@ void setup() {
 		digitalWrite(LED_BUILTIN, LOW);
 		delay(50);
 	}
-	xTaskCreate(process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
+	xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
+    xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 10240, NULL, 15, &connTask_h, 1); // Pin to core 1
   
 }
 
- int32_t ecgRawSample;
-    // Initialize ppg_sample outside the loop so it "remembers" the last value
-    // (Sample-and-Hold behavior)
-    float ppg_sample = 0.0;
-
-void process(void* param){
-   
-    
+void task_process(void* param){
     for(;;){ 
-        
-
-        // Handle debug configurations
 
         myPPG.update();
-
-        // Drain the queue of all ECG samples that arrived during the last 20ms
-        // while(xQueueReceive(xEcgQueue, &ecgRawSample, 0) == pdTRUE){ 
-            
-        //     myECG.update(ecgRawSample);
-
-            
-        // }
 
         vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
     }
 }
 
-void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
+void task_connections(void* param){
+    for(;;){
 
+        if(WiFi.status() != WL_CONNECTED){
+            Serial.println("WiFi not connected!");
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+void wifi_init(){
+    WiFi.begin(ssid, password);
+    while(WiFi.status() != WL_CONNECTED){
+        digitalWrite(LED_BUILTIN, HIGH);
+        delay(500);
+        digitalWrite(LED_BUILTIN, LOW);
+        delay(500);
+    }
+}
+
+void mqtt_init(){
+    client.setServer(broker_id, broker_port);
+    client.connect
+}
+
+void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
 // void IRAM_ATTR timingISR(){ // ISR for handling timing
 // 	digitalWrite(TEST_LED, led_state); // Just blink for now to test timer ISR execution timing

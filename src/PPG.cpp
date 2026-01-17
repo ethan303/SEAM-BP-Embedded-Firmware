@@ -104,7 +104,7 @@ void PPG::update() {
 
          //Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
         switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG1: // 950nm on PD6 (PD1 on chip)
+            case MAX86174_TAG_MEAS1_PPG2: // 950nm on PD6 (PD1 on chip)
                 // Handle PPG1 sample
                 //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n");
 
