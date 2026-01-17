@@ -26,7 +26,8 @@ void ECG::begin() {
 
 }
 
-void ECG::update(int32_t incomingSample) {
+void ECG::
+update(int16_t incomingSample) {
         rawSample = incomingSample; // Wrapper assign to class object
         fractional_ms += 2.5f;
 
@@ -67,7 +68,7 @@ void ECG::update(int32_t incomingSample) {
             
             
             ptFiltering();
-            detectRPeak();
+            //detectRPeak();
             //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);
             
             

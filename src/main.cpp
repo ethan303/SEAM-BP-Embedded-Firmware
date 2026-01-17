@@ -8,6 +8,7 @@
 
 #define DEBUG 1
 #define TEST_LED 11
+#define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
 #define ssid "Casa de Willis"
@@ -17,7 +18,7 @@
 #define broker_id "192.168.30.119"
 #define broker_port 1883
 
-void sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked);
+void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
 uint8_t msg[SERIAL_LENGTH];
 
 TaskHandle_t procTask_h;
@@ -36,6 +37,19 @@ int32_t wifi_cooldown_count = 0;
 int32_t mqtt_cooldown_count = 0;
 int32_t ble_cooldown_count = 0;
 
+// ECG
+volatile uint32_t fifo_size = 0;
+uint16_t ecg_fifo[ECG_LEN];
+volatile int32_t fifo_head = 0;
+volatile int32_t fifo_tail = 0;
+hw_timer_t* ecg_timer = NULL;
+
+
+// ECG FIFO functions
+bool getSample(uint16_t& sample);
+void pushSample(uint16_t sample);
+
+
 // Connections
 void wifiInit();
 void mqttInit();
@@ -43,7 +57,11 @@ void bleInit();
 
 
 void timeSync();
-void IRAM_ATTR ecgAcquireISR();
+
+
+void IRAM_ATTR ecgTimerAcq();
+
+// RTOS tasks
 void task_process(void*);
 void task_connections(void*); // Maintains WiFi, MQTT and BLE connections
 
@@ -87,18 +105,26 @@ void setup() {
 
     mqtt_client.setServer(broker_id, broker_port);
 
+    pinMode(A1, INPUT); // Analog pin for internal ADC conversions for AD8232
 	pinMode(TEST_LED, OUTPUT);
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
-    
-    wifiInit();
-    if(WiFi.status() == WL_CONNECTED){
-        mqttInit();
-    }
+
+    ecg_timer = timerBegin(0, 80, true);
+    timerAttachInterrupt(ecg_timer, &ecgTimerAcq, true);
+    timerAlarmWrite(ecg_timer, 4000, true); // Every tick, since divided to 250Hz
+    timerAlarmEnable(ecg_timer); // START INTERRUPTS
+
+
+    // wifiInit();
+    // if(WiFi.status() == WL_CONNECTED){
+    //     mqttInit();
+    // }
+
+
     
 	//myECG.begin();
-
     //myPPG.begin();
 	
 	for(int i=0; i<20; i++){
@@ -109,14 +135,21 @@ void setup() {
 		delay(50);
 	}
 	xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
-    xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
+    //xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
   
 }
 
 void task_process(void* param){
+    uint16_t ecg_sample;
     for(;;){ 
 
-        //myPPG.update();
+        myPPG.update();
+        //Serial.printf("FIFO Size: %d\n", fifo_size);
+        // while(getSample(ecg_sample)){
+        //     //sendSerial(0, 0,0,0, ecg_sample);
+        //     myECG.update(ecg_sample);
+
+        // }
 
         vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
     }
@@ -139,7 +172,7 @@ void task_connections(void* param){
             if(wifi_reconnecting){
                 // If we were reconnecting earlier, set false
                 wifi_reconnecting = false; // signal that we aren't reconnecting anymore
-                Serial.printf("WiFi connected!\n");
+                //Serial.printf("WiFi connected!\n");
             }  
         } else {
             // not connected,
@@ -150,7 +183,7 @@ void task_connections(void* param){
             if(mqtt_reconnecting){
                 // If we were reconnecting earlier, set false
                 mqtt_reconnecting = false; // signal that we aren't reconnecting anymore
-                Serial.printf("MQTT connected!\n");
+                //Serial.printf("MQTT connected!\n");
             }
         } else {
             // not connected,
@@ -167,7 +200,7 @@ void task_connections(void* param){
                 // Cooldown ended, check connection status
                 if(WiFi.status() != WL_CONNECTED){
                     // Failed connection, begin another connection sequence
-                    Serial.printf("WiFi connection failed, attempting reconnection...\n");
+                    //Serial.printf("WiFi connection failed, attempting reconnection...\n");
                     WiFi.begin(ssid, password);
                     wifi_cooldown_count = 7000;      // load countdown
                     wifi_reconn_cooldown = true;  // signal giving time for wifi to connect
@@ -185,7 +218,7 @@ void task_connections(void* param){
                 // Cooldown ended, check connection status
                 if(!mqtt_client.connected()){
                     // Failed connection, begin another connection sequence
-                    Serial.printf("MQTT broker connection failed, attempting reconnection...\n");
+                    //Serial.printf("MQTT broker connection failed, attempting reconnection...\n");
                     mqtt_client.connect("SEAM-BP Device");
                     mqtt_cooldown_count = 5000;      // load countdown
                     mqtt_reconn_cooldown = true;  // signal giving time for wifi to connect
@@ -205,6 +238,34 @@ void task_connections(void* param){
 
         vTaskDelay(pdMS_TO_TICKS(TICK));
     }
+}
+
+void IRAM_ATTR ecgTimerAcq(){
+    uint16_t sample = analogRead(A1); // Using internal ADC for now
+    pushSample(sample); // Push to ECG fifo
+}
+
+bool getSample(uint16_t& sample){
+    if(fifo_size == 0){
+		return false; // No more samples to pop
+	} else {
+		// Some samples are left to be read
+		sample = ecg_fifo[fifo_head];
+		fifo_head = (fifo_head + 1) % ECG_LEN;
+		fifo_size--;
+		return true;
+	}
+}
+
+void pushSample(uint16_t sample){
+    // Puts sample into fifo
+	if(fifo_size != ECG_LEN){ 
+		fifo_size++;
+	} else {
+		fifo_head = (fifo_head + 1) % ECG_LEN; // Full, but circular, so keep overwriting and keep size same
+	}
+	ecg_fifo[fifo_tail] = sample;
+	fifo_tail = (fifo_tail + 1) % ECG_LEN;
 }
 
 void wifiInit(){
@@ -228,6 +289,44 @@ void mqttInit(){
         Serial.printf("MQTT connected!\n");
     }
 }
+
+
+void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg){
+  msg[0] = 0x55; // Header
+
+
+  msg[1] = (uint8_t)(wl1 & 0xFF);
+  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
+  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
+  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
+
+  msg[5] = (uint8_t)((wl2 & 0xFF));
+  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
+  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
+  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
+
+  msg[9] = (uint8_t)((wl3 & 0xFF));
+  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
+  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
+  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
+
+  msg[13] = (uint8_t)((wl4 & 0xFF));
+  msg[14] = (uint8_t)((wl4 >> 8) & 0xFF);
+  msg[15] = (uint8_t)((wl4 >> 16) & 0xFF);
+  msg[16] = (uint8_t)((wl4 >> 24) & 0xFF);
+
+  msg[17] = (uint8_t)((ecg & 0xFF));
+  msg[18] = (uint8_t)((ecg >> 8) & 0xFF);
+  
+
+
+  msg[SERIAL_LENGTH-1] = msg[1];
+  for(int i=2; i<SERIAL_LENGTH-1; i++){
+    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
+  }
+  Serial.write(msg, SERIAL_LENGTH);
+}
+
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 

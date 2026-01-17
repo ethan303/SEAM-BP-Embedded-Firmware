@@ -2,7 +2,7 @@
 #include "MAX86174A/MAX86174A.h"
 #include "ppg_bpf_150.h"
 
-#define SERIAL_LENGTH 18
+#define SERIAL_LENGTH 20
 #ifndef PPG_H
 #define PPG_H
 
