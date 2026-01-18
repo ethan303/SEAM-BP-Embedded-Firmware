@@ -77,27 +77,7 @@ void setup() {
 	Serial.begin(115200);
 	delay(5000);
     #if DEBUG
-        Serial.print("Debug mode activated, please enter 'p' or 'f' for Plotting or Feature printing: ");
-        bool done = false;
-        while(!done){
-            
-                debug_mode = 'p';
-                switch(debug_mode){
-                    case 'p':
-                        Serial.println("\nEntering serial plotting mode...");
-                        done = true;
-                    break;
-
-                    case 'f':
-                        Serial.println("\nEntering feature mode...");
-                        done = true;
-                    break;
-
-                    default:
-                        Serial.print("\nUnknown input for debug mode, please try again: ");
-                    break;
-                }
-        }
+        // Make sure connected to MQTT and WiFi for running debug setup
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SEAM-BP device online, initializing peripherals...");
