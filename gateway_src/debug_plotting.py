@@ -1,163 +1,165 @@
 import sys
-import json
 import numpy as np
-from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel
-from PyQt5.QtCore import QThread, pyqtSignal, Qt
 import pyqtgraph as pg
+from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel
+from PyQt5.QtCore import pyqtSlot, QThread, pyqtSignal
 import paho.mqtt.client as mqtt
+import json
 
 # --- Configuration ---
-MQTT_BROKER = "192.168.1.100"  # REPLACE with your Broker IP
-MQTT_PORT = 1883
-MQTT_TOPIC = "sensor/data"
+WINDOW_SIZE = 1000      # Number of samples to keep on screen
+DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
 
-# Plot Settings
-WINDOW_WIDTH = 1000
-WINDOW_SIZE = 500  # Number of data points to keep on screen
-REFRESH_RATE_MS = 10 # GUI update interval
-
-class MqttWorker(QThread):
-    """
-    Runs the MQTT loop in a separate thread to prevent freezing the GUI.
-    """
-    data_received = pyqtSignal(dict)
-
+class DebugWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.client = mqtt.Client()
-        self.client.on_connect = self.on_connect
-        self.client.on_message = self.on_message
-        self.running = True
-
-    def on_connect(self, client, userdata, flags, rc):
-        if rc == 0:
-            print("Connected to MQTT Broker!")
-            client.subscribe(MQTT_TOPIC)
-        else:
-            print(f"Failed to connect, return code {rc}")
-
-    def on_message(self, client, userdata, msg):
-        try:
-            payload = msg.payload.decode()
-            data = json.loads(payload)
-            self.data_received.emit(data)
-        except json.JSONDecodeError:
-            print(f"Invalid JSON: {msg.payload}")
-        except Exception as e:
-            print(f"Error processing message: {e}")
-
-    def run(self):
-        try:
-            self.client.connect(MQTT_BROKER, MQTT_PORT, 60)
-            self.client.loop_start() # Use non-blocking loop
-            while self.running:
-                self.sleep(1) 
-        except Exception as e:
-            print(f"Connection Error: {e}")
-        finally:
-            self.client.loop_stop()
-
-    def stop(self):
-        self.running = False
-        self.client.disconnect()
-        self.quit()
-
-class Dashboard(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Real-Time Biosignal Debugger (ESP32 via MQTT)")
+        self.setWindowTitle("Biosignal Debugger (3x PPG + 1x ECG)")
         self.resize(1200, 800)
 
-        # Main Layout
+        # 1. Main Layout
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
         self.layout = QVBoxLayout(self.central_widget)
 
-        # Header Status
-        self.status_label = QLabel("Waiting for data...")
-        self.status_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #555;")
+        # 2. Status Bar (Top)
+        self.status_label = QLabel("Waiting for MQTT stream...")
+        self.status_label.setStyleSheet("font-size: 14px; color: #888; font-weight: bold;")
         self.layout.addWidget(self.status_label)
 
-        # Initialize Data Buffers (Zeros)
+        # 3. Initialize Data Buffers (Rolling arrays)
+        # Using float for potentially filtered data, zeros for startup
         self.ptr = 0
-        self.data_buffer = {
-            'ecg': np.zeros(WINDOW_SIZE),
-            'ppg_red': np.zeros(WINDOW_SIZE),
-            'ppg_ir': np.zeros(WINDOW_SIZE),
-            'ppg_green': np.zeros(WINDOW_SIZE)
-        }
+        self.buffer_ecg = np.zeros(WINDOW_SIZE)
+        self.buffer_red = np.zeros(WINDOW_SIZE)
+        self.buffer_ir  = np.zeros(WINDOW_SIZE)
+        self.buffer_grn = np.zeros(WINDOW_SIZE)
 
-        # Setup Plotting Canvas
+        # 4. Setup Graphs
         self.setup_plots()
 
-        # Start MQTT Thread
-        self.mqtt_thread = MqttWorker()
-        self.mqtt_thread.data_received.connect(self.update_data)
-        self.mqtt_thread.start()
-
     def setup_plots(self):
-        # Global PyQtGraph config
-        pg.setConfigOption('background', 'k')
-        pg.setConfigOption('foreground', 'd')
-        pg.setConfigOptions(antialias=True)
+        """Configures the PyQtGraph canvas and the 4 stacked plots."""
+        # Global Look: Dark background, light text
+        pg.setConfigOption('background', '#0d0d0d')
+        pg.setConfigOption('foreground', '#d0d0d0')
+        pg.setConfigOptions(antialias=True) 
 
         self.graphics_layout = pg.GraphicsLayoutWidget()
         self.layout.addWidget(self.graphics_layout)
 
-        # 1. ECG Plot
-        self.p_ecg = self.graphics_layout.addPlot(title="ECG Channel")
-        self.p_ecg.setLabel('left', 'Voltage', units='mV')
-        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('y', width=2)) # Yellow
-        self.graphics_layout.nextRow()
+        # --- Plot 1: ECG (Yellow) ---
+        self.p_ecg = self.graphics_layout.addPlot(row=0, col=0, title="ECG Lead I")
+        self.p_ecg.setLabel('left', 'ADC', units='raw')
+        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=2)) # Gold
+        self.p_ecg.showGrid(x=True, y=True, alpha=0.2)
 
-        # 2. PPG Red (e.g., 660nm)
-        self.p_red = self.graphics_layout.addPlot(title="PPG Red (660nm)")
-        self.curve_red = self.p_red.plot(pen=pg.mkPen('r', width=2)) # Red
-        self.graphics_layout.nextRow()
+        # --- Plot 2: PPG Red (Red) ---
+        self.p_red = self.graphics_layout.addPlot(row=1, col=0, title="PPG Red (660nm)")
+        self.curve_red = self.p_red.plot(pen=pg.mkPen('#FF4444', width=2)) # Red
 
-        # 3. PPG IR (e.g., 880nm)
-        self.p_ir = self.graphics_layout.addPlot(title="PPG Infrared (880nm)")
-        self.curve_ir = self.p_ir.plot(pen=pg.mkPen((200, 200, 200), width=2)) # White/Grey
-        self.graphics_layout.nextRow()
+        # --- Plot 3: PPG IR (White/Grey) ---
+        self.p_ir = self.graphics_layout.addPlot(row=2, col=0, title="PPG IR (880nm)")
+        self.curve_ir = self.p_ir.plot(pen=pg.mkPen('#E0E0E0', width=2)) # Off-White
 
-        # 4. PPG Green (e.g., 530nm)
-        self.p_green = self.graphics_layout.addPlot(title="PPG Green (530nm)")
-        self.curve_green = self.p_green.plot(pen=pg.mkPen('g', width=2)) # Green
+        # --- Plot 4: PPG Green (Green) ---
+        self.p_grn = self.graphics_layout.addPlot(row=3, col=0, title="PPG Green (530nm)")
+        self.curve_grn = self.p_grn.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
 
-        # Link X-axes so zooming one zooms all
+        # Link X-Axes: Zooming ECG zooms everything else
         self.p_red.setXLink(self.p_ecg)
         self.p_ir.setXLink(self.p_ecg)
-        self.p_green.setXLink(self.p_ecg)
+        self.p_grn.setXLink(self.p_ecg)
 
-    def update_data(self, data):
+    @pyqtSlot(dict)
+    def update_data_slot(self, packet):
         """
-        Slot called when MQTT thread receives a JSON packet.
-        Expected JSON: {"ecg": 1024, "red": 23000, "ir": 21000, "green": 15000}
+        The SLOT. Connect your QThread signal to this method.
+        Expected packet: {"ecg": int, "red": int, "ir": int, "green": int}
         """
-        # Shift buffers to the left
-        self.data_buffer['ecg'][:-1] = self.data_buffer['ecg'][1:]
-        self.data_buffer['ppg_red'][:-1] = self.data_buffer['ppg_red'][1:]
-        self.data_buffer['ppg_ir'][:-1] = self.data_buffer['ppg_ir'][1:]
-        self.data_buffer['ppg_green'][:-1] = self.data_buffer['ppg_green'][1:]
+        # 1. Roll buffers (shift left)
+        # Using numpy.roll is cleaner than manual slicing for fixed windows
+        self.buffer_ecg[:-1] = self.buffer_ecg[1:]
+        self.buffer_red[:-1] = self.buffer_red[1:]
+        self.buffer_ir[:-1]  = self.buffer_ir[1:]
+        self.buffer_grn[:-1] = self.buffer_grn[1:]
 
-        # Append new data (add default 0 if key missing)
-        self.data_buffer['ecg'][-1] = data.get('ecg', 0)
-        self.data_buffer['ppg_red'][-1] = data.get('red', 0)
-        self.data_buffer['ppg_ir'][-1] = data.get('ir', 0)
-        self.data_buffer['ppg_green'][-1] = data.get('green', 0)
+        # 2. Insert new data at the end
+        # Using .get() ensures we don't crash if a key is missing (defaults to last known or 0)
+        self.buffer_ecg[-1] = packet.get('ecg', 0)
+        self.buffer_red[-1] = packet.get('red', 0)
+        self.buffer_ir[-1]  = packet.get('ir', 0)
+        self.buffer_grn[-1] = packet.get('green', 0)
+
+        # 3. Update Curves
+        # We assume your thread emits fast, so we update the plot every time.
+        # If CPU usage is too high, we can throttle this.
+        self.ptr += 1
         
-        # Update curves
-        self.curve_ecg.setData(self.data_buffer['ecg'])
-        self.curve_red.setData(self.data_buffer['ppg_red'])
-        self.curve_ir.setData(self.data_buffer['ppg_ir'])
-        self.curve_green.setData(self.data_buffer['ppg_green'])
+        self.curve_ecg.setData(self.buffer_ecg)
+        self.curve_red.setData(self.buffer_red)
+        self.curve_ir.setData(self.buffer_ir)
+        self.curve_grn.setData(self.buffer_grn)
+        
+        # Optional: Update status text every 100 samples to verify liveness
+        if self.ptr % 100 == 0:
+            self.status_label.setText(f"Streaming Active | Samples Processed: {self.ptr}")
 
-    def closeEvent(self, event):
-        self.mqtt_thread.stop()
-        event.accept()
 
+
+class MqttThread(QThread): # QThread derived class
+    data_signal = pyqtSignal(dict) # Used for communication between threads
+    def __init__(self):
+        super().__init__()
+        self.broker = "192.168.30.119"
+        self.port = 1883
+        self.topic = "seambp/uah/debug"
+
+        # MQTT definitions
+        self.client = mqtt.Client() # Create mqtt client
+        self.client.on_connect = self.on_connect
+        self.client.on_message = self.on_message
+
+    def run(self): # Thread entrance when start() is called
+        # Connect MQTT
+        self.client.connect(self.broker, self.port, 60)
+        self.client.loop_forever() # starts MQTT keep alive loop
+
+    def on_connect(client, userdata, flags, rc, self):
+        # Once connected, call subscribe to topic for debugging
+        print(f"Connected with result code {rc}")
+        self.client.subscribe(self.topic)
+        print(f"Subcribed to topic: {self.topic}")
+
+    def on_message(client, userdata, message):
+        # Callback when message is received on debug topic
+        try:
+            incoming_data = message.payload.decode('utf-8') # Decode as string first
+            
+            
+
+        except json.JSONDecodeError:
+            print(f"Received non-JSON message from '{message.topic}'")
+
+
+
+# --- Example Integration ---
 if __name__ == "__main__":
+    # 1. Standard PyQt Setup
     app = QApplication(sys.argv)
-    window = Dashboard()
+    window = DebugWindow()
     window.show()
+
+    # ---------------------------------------------------------
+    # YOUR PART:
+    # This is where you would instantiate your background thread
+    # ---------------------------------------------------------
+    # from my_mqtt_thread import MqttThread
+    # mqtt_worker = MqttThread()
+    #
+    # CONNECT THE SIGNAL:
+    # mqtt_worker.new_data_signal.connect(window.update_data_slot)
+    #
+    # mqtt_worker.start()
+    # ---------------------------------------------------------
+
     sys.exit(app.exec_())

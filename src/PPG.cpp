@@ -143,6 +143,8 @@ void PPG::update() {
                     (int32_t)wavelengths[2].lpfOutput[0],
                     (int32_t)wavelengths[3].lpfOutput[0]);
             }
+            // Also send to MQTT debugging plotter
+            
             #endif 
         }
         

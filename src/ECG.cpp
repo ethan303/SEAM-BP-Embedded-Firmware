@@ -26,62 +26,59 @@ void ECG::begin() {
 
 }
 
-void ECG::
-update(int16_t incomingSample) {
-        rawSample = incomingSample; // Wrapper assign to class object
-        fractional_ms += 2.5f;
+void ECG::update(int16_t incomingSample) {
+    rawSample = incomingSample; // Wrapper assign to class object
+    fractional_ms += 2.5f;
 
-        // If we have accumulated enough for a whole millisecond(s), move it to the main int
-        if (fractional_ms >= 1.0f) {
-            uint64_t whole_ms = (uint64_t)fractional_ms;
-            timestamp += whole_ms;
-            fractional_ms -= whole_ms;
+    // If we have accumulated enough for a whole millisecond(s), move it to the main int
+    if (fractional_ms >= 1.0f) {
+        uint64_t whole_ms = (uint64_t)fractional_ms;
+        timestamp += whole_ms;
+        fractional_ms -= whole_ms;
+    }
+    nsamp++;
+    rawSample -= 4100000;
+    baselineUpdate();
+    firFilter();
+    
+    // Base frequency of 400Hz, interpolate to 250Hz for ML
+    // Ratio of 400/250 = 1.6
+    if(splineInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
+        // We get interpolated sample @ 250Hz
+        
+        mlWindow[ml_index] = ml_sample;
+        ml_index = (ml_index + 1) % ML_WINDOW_SIZE;
+        if(ml_index == 1249){
+            // Ready to send, signal ML send
+            ml_send = true;
         }
-        nsamp++;
-        rawSample -= 4100000;
-        baselineUpdate();
-        firFilter();
+    }
+    
+    // Decimate for Heart Beat detection
+    sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
+    pt_count++;
+    if(pt_count == 2){ // We got a 200Hz sample!
         
-        // Base frequency of 400Hz, interpolate to 250Hz for ML
-        // Ratio of 400/250 = 1.6
-        if(splineInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
-            // We get interpolated sample @ 250Hz
-            
-            mlWindow[ml_index] = ml_sample;
-            ml_index = (ml_index + 1) % ML_WINDOW_SIZE;
-            if(ml_index == 1249){
-                // Ready to send, signal ML send
-                ml_send = true;
-            }
-        }
+        pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
+        nsamp_pt++;
+        pt_count = 0; // Reset counter
+        sum_pt = 0;
         
-        // Decimate for Heart Beat detection
-        sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
-        pt_count++;
-        if(pt_count == 2){ // We got a 200Hz sample!
-            
-            pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
-            nsamp_pt++;
-            pt_count = 0; // Reset counter
-            sum_pt = 0;
-            
-            
-            
-            ptFiltering();
-            //detectRPeak();
-            //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);
-            
-            
-        } 
-        //sendSerialECG(nsamp, ecg_lpf_buf[0], rawSample, curr_integrated/100000, marked);
         
-        #if SENDSERIAL
+        
+        ptFiltering();
+        //detectRPeak();
+        //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);
+        
+        
+    }
+    
+    #if SENDSERIAL
 
-            // Send filtered signal, raw signal, and integrated signal for debugging
-            //sendSerialECG(nsamp, ecg_bpf_buf[0], rawSample, curr_integrated/10000, marked);
-            marked = 0;
-        #endif
-        //Serial.printf(">ecg: %d\n", ecg_bpf_buf[0]);
+        // Send filtered signal, raw signal, and integrated signal for debugging
+        //sendSerialECG(nsamp, ecg_bpf_buf[0], rawSample, curr_integrated/10000, marked);
+        marked = 0;
+    #endif
     
 }
 
