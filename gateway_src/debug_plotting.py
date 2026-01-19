@@ -7,13 +7,13 @@ import paho.mqtt.client as mqtt
 import json
 
 # --- Configuration ---
-WINDOW_SIZE = 1000      # Number of samples to keep on screen
+WINDOW_SIZE = 400     # Number of samples to keep on screen
 DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
 
 class DebugWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Biosignal Debugger (3x PPG + 1x ECG)")
+        self.setWindowTitle("Biosignal Debugger (4x PPG + 1x ECG)")
         self.resize(1200, 800)
 
         # 1. Main Layout
@@ -30,9 +30,10 @@ class DebugWindow(QMainWindow):
         # Using float for potentially filtered data, zeros for startup
         self.ptr = 0
         self.buffer_ecg = np.zeros(WINDOW_SIZE)
-        self.buffer_red = np.zeros(WINDOW_SIZE)
-        self.buffer_ir  = np.zeros(WINDOW_SIZE)
-        self.buffer_grn = np.zeros(WINDOW_SIZE)
+        self.buffer_950 = np.zeros(WINDOW_SIZE)
+        self.buffer_850 = np.zeros(WINDOW_SIZE)
+        self.buffer_810  = np.zeros(WINDOW_SIZE)
+        self.buffer_670_770 = np.zeros(WINDOW_SIZE)
 
         # 4. Setup Graphs
         self.setup_plots()
@@ -53,52 +54,72 @@ class DebugWindow(QMainWindow):
         self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=2)) # Gold
         self.p_ecg.showGrid(x=True, y=True, alpha=0.2)
 
-        # --- Plot 2: PPG Red (Red) ---
-        self.p_red = self.graphics_layout.addPlot(row=1, col=0, title="PPG Red (660nm)")
-        self.curve_red = self.p_red.plot(pen=pg.mkPen('#FF4444', width=2)) # Red
+        self.p_950 = self.graphics_layout.addPlot(row=1, col=0, title="PPG WL0 (950nm)")
+        self.curve_950 = self.p_950.plot(pen=pg.mkPen('#FF4444', width=2)) # Red
 
-        # --- Plot 3: PPG IR (White/Grey) ---
-        self.p_ir = self.graphics_layout.addPlot(row=2, col=0, title="PPG IR (880nm)")
-        self.curve_ir = self.p_ir.plot(pen=pg.mkPen('#E0E0E0', width=2)) # Off-White
+        self.p_850 = self.graphics_layout.addPlot(row=2, col=0, title="PPG WL1 (850nm)")
+        self.curve_850 = self.p_850.plot(pen=pg.mkPen('#E0E0E0', width=2)) # Off-White
 
-        # --- Plot 4: PPG Green (Green) ---
-        self.p_grn = self.graphics_layout.addPlot(row=3, col=0, title="PPG Green (530nm)")
-        self.curve_grn = self.p_grn.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
+        self.p_810 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL2 (810nm)")
+        self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
+
+        self.p_670_770 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670/770nm)")
+        self.curve_670_770 = self.p_670_770.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
 
         # Link X-Axes: Zooming ECG zooms everything else
-        self.p_red.setXLink(self.p_ecg)
-        self.p_ir.setXLink(self.p_ecg)
-        self.p_grn.setXLink(self.p_ecg)
+        # self.p_950.setXLink(self.p_ecg)
+        # self.p_850.setXLink(self.p_ecg)
+        # self.p_810.setXLink(self.p_ecg)
+        # self.p_670_770.setXLink(self.p_ecg)
+
+        self.p_ecg.enableAutoRange(axis='y')
+        self.p_950.enableAutoRange(axis='y')
+        self.p_850.enableAutoRange(axis='y')
+        self.p_810.enableAutoRange(axis='y')
+        self.p_670_770.enableAutoRange(axis='y')
 
     @pyqtSlot(dict)
     def update_data_slot(self, packet):
         """
         The SLOT. Connect your QThread signal to this method.
-        Expected packet: {"ecg": int, "red": int, "ir": int, "green": int}
+        Expected packet on 'seambp/uah/debug_ecg: "DATA"
+        Expected packet on 'seambp/uah/debug_ppg: { "950nm" : <VAL>, "850nm" : <VAL>, "810nm" : <VAL>, "670/770nm" : <VAL>}
         """
-        # 1. Roll buffers (shift left)
-        # Using numpy.roll is cleaner than manual slicing for fixed windows
-        self.buffer_ecg[:-1] = self.buffer_ecg[1:]
-        self.buffer_red[:-1] = self.buffer_red[1:]
-        self.buffer_ir[:-1]  = self.buffer_ir[1:]
-        self.buffer_grn[:-1] = self.buffer_grn[1:]
 
-        # 2. Insert new data at the end
-        # Using .get() ensures we don't crash if a key is missing (defaults to last known or 0)
-        self.buffer_ecg[-1] = packet.get('ecg', 0)
-        self.buffer_red[-1] = packet.get('red', 0)
-        self.buffer_ir[-1]  = packet.get('ir', 0)
-        self.buffer_grn[-1] = packet.get('green', 0)
+        if "ECG" in packet:
+            # Roll ECG buffer
+            self.buffer_ecg[:-1] = self.buffer_ecg[1:]
 
-        # 3. Update Curves
-        # We assume your thread emits fast, so we update the plot every time.
-        # If CPU usage is too high, we can throttle this.
-        self.ptr += 1
-        
-        self.curve_ecg.setData(self.buffer_ecg)
-        self.curve_red.setData(self.buffer_red)
-        self.curve_ir.setData(self.buffer_ir)
-        self.curve_grn.setData(self.buffer_grn)
+            # Insert new val
+            self.buffer_ecg[-1] = int(packet[3:]) # Get val
+
+            # Update plot
+            self.curve_ecg.setData(self.buffer_ecg)
+        else:
+
+            # Roll PPG buffers
+            self.buffer_950[:-1] = self.buffer_950[1:]
+            self.buffer_850[:-1]  = self.buffer_850[1:]
+            self.buffer_810[:-1] = self.buffer_810[1:]
+            self.buffer_670_770[:-1] = self.buffer_670_770[1:]
+
+            # Insert new val
+            # Using .get() ensures we don't crash if a key is missing (defaults to last known or 0)
+            self.buffer_950[-1] = packet.get('950nm', 0)
+            self.buffer_850[-1]  = packet.get('850nm', 0)
+            self.buffer_810[-1] = packet.get('810nm', 0)
+            self.buffer_670_770[-1] = packet.get('670/770nm', 0)
+
+            # 3. Update Curves
+            # We assume your thread emits fast, so we update the plot every time.
+            # If CPU usage is too high, we can throttle this.
+            self.ptr += 1
+            
+            
+            self.curve_950.setData(self.buffer_950)
+            self.curve_850.setData(self.buffer_850)
+            self.curve_810.setData(self.buffer_810)
+            self.curve_670_770.setData(self.buffer_670_770)
         
         # Optional: Update status text every 100 samples to verify liveness
         if self.ptr % 100 == 0:
@@ -107,12 +128,12 @@ class DebugWindow(QMainWindow):
 
 
 class MqttThread(QThread): # QThread derived class
-    data_signal = pyqtSignal(dict) # Used for communication between threads
+    data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
         self.broker = "192.168.30.119"
         self.port = 1883
-        self.topic = "seambp/uah/debug"
+        self.topic = "seambp/uah/debug_ppg"
 
         # MQTT definitions
         self.client = mqtt.Client() # Create mqtt client
@@ -124,21 +145,28 @@ class MqttThread(QThread): # QThread derived class
         self.client.connect(self.broker, self.port, 60)
         self.client.loop_forever() # starts MQTT keep alive loop
 
-    def on_connect(client, userdata, flags, rc, self):
+    def on_connect(self, client, userdata, flags, rc):
         # Once connected, call subscribe to topic for debugging
         print(f"Connected with result code {rc}")
         self.client.subscribe(self.topic)
+        self.client.subscribe("seambp/uah/debug_ecg")
         print(f"Subcribed to topic: {self.topic}")
 
-    def on_message(client, userdata, message):
+    def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic
-        try:
-            incoming_data = message.payload.decode('utf-8') # Decode as string first
-            
-            
-
-        except json.JSONDecodeError:
-            print(f"Received non-JSON message from '{message.topic}'")
+        if message.topic == "seambp/uah/debug_ecg":
+            # We received on debug ECG topic, so handle this case
+            incoming_data = message.payload.decode('utf-8')
+            i_data = "ECG" + incoming_data
+            self.data_signal.emit(i_data)
+        else:
+            # Else, received on PPG debug topic
+            try:
+                incoming_data = message.payload.decode('utf-8') # Decode as string first
+                data_dict = json.loads(incoming_data)  # Convert to python dict
+                self.data_signal.emit(data_dict) # EMIT dictionary to be received by UI SLOT
+            except json.JSONDecodeError:
+                print(f"Received non-JSON message from '{message.topic}'")
 
 
 
@@ -149,17 +177,8 @@ if __name__ == "__main__":
     window = DebugWindow()
     window.show()
 
-    # ---------------------------------------------------------
-    # YOUR PART:
-    # This is where you would instantiate your background thread
-    # ---------------------------------------------------------
-    # from my_mqtt_thread import MqttThread
-    # mqtt_worker = MqttThread()
-    #
-    # CONNECT THE SIGNAL:
-    # mqtt_worker.new_data_signal.connect(window.update_data_slot)
-    #
-    # mqtt_worker.start()
-    # ---------------------------------------------------------
+    mqtt_thread = MqttThread()
+    mqtt_thread.data_signal.connect(window.update_data_slot) # Connect to UI's slot function
+    mqtt_thread.start() # Start thread
 
     sys.exit(app.exec_())

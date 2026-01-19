@@ -78,7 +78,7 @@ void MAX86174::setup()
      */
      // THIS WORKS VVVVVVVVVVVVVVVVVVVVVVVVVVV
 
-    // 950 nm -> on PD6 (PD1, so PPG1 with config): LED1_DRV, GET MEAS1_PPG1
+    // 950 nm -> on PD6 (PD1, so PPG1 with config): LED1_DRV, GET MEAS1_PPG2
     writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  0); // AMB = 0, DRVa = 1
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // PD2, max integration time, avg 4
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)

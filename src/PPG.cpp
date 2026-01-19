@@ -101,50 +101,38 @@ void PPG::update() {
       //  filtIndex++;
 
         int wl = -1;
-
-         //Serial.printf("Sample tag: 0x%X\n", raw_sample.tag);
         switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG2: // 950nm on PD6 (PD1 on chip)
-                // Handle PPG1 sample
-                //Serial.printf("MEAS1_PPG1 SAMPLE DETECTED\n");
-
-                wl = 0;
-            break;
-
-            case MAX86174_TAG_MEAS2_PPG2: // 850nm on PD2 (PD2 on chip)
-                // Handle PPG2 sample
-                //Serial.printf("MEAS2_PPG1 SAMPLE DETECTED\n");
-                wl = 1;
-            break;
-
-            case MAX86174_TAG_MEAS3_PPG2: // 810nm on PD2 (PD2 on chip)
-                // Handle PPG3 sample
-                //Serial.printf("MEAS3_PPG1 SAMPLE DETECTED\n");
-                wl = 2;
-            break;
-
-            case MAX86174_TAG_MEAS4_PPG2: // 670 & 770nm shorted on PD2 (PD2 on chip)
-                // Handle PPG4 sample
-                //Serial.printf("MEAS4_PPG2 SAMPLE DETECTED\n");
-                wl = 3;
-            break;
-            default:
-            break;
+            case MAX86174_TAG_MEAS1_PPG2: wl = 0; meas1_ready = true; /*Serial.printf("MEAS1 READY\n");*/ break;  // 950nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: wl = 1; meas2_ready = true; /*Serial.printf("MEAS2 READY\n");*/ break;  // 850nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: wl = 2; meas3_ready = true; /*Serial.printf("MEAS3 READY\n");*/ break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS4_PPG2: wl = 3; meas4_ready = true; /*Serial.printf("MEAS4 READY\n");*/ break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
         }
 
-
-        if(wl != -1){
+        if(wl != -1){ // If this is a valid measurement we're looking for
             float input = (float)(raw_sample.val);
             lpFilter(wavelengths[wl], input);
-            #if DEBUG == 1
-            if(debug_mode == 'p'){
-                    sendSerial((int32_t)wavelengths[0].lpfOutput[0],
-                    (int32_t)wavelengths[1].lpfOutput[0], 
-                    (int32_t)wavelengths[2].lpfOutput[0],
-                    (int32_t)wavelengths[3].lpfOutput[0]);
-            }
-            // Also send to MQTT debugging plotter
             
+            #if DEBUG == 1
+                if(meas1_ready && meas2_ready && meas3_ready && meas4_ready){
+                    // All samples ready, assemble csv row
+                    #if EXPERIMENTAL == 1
+                        Serial.printf("%d,%d,%d,%d\n", wavelengths[0].lpfOutput[0],
+                                                       wavelengths[1].lpfOutput[0], 
+                                                       wavelengths[2].lpfOutput[0], 
+                                                       wavelengths[3].lpfOutput[0]);
+                    #endif
+                    meas1_ready = false;
+                    meas2_ready = false;
+                    meas3_ready = false;
+                    meas4_ready = false;
+                    ppg_debug_ready = true; // Trigger to main.cpp processing task that ppg samples ready
+                }
+                if(debug_mode == 'p'){
+                        // sendSerial((int32_t)wavelengths[0].lpfOutput[0],
+                        //            (int32_t)wavelengths[1].lpfOutput[0], 
+                        //            (int32_t)wavelengths[2].lpfOutput[0],
+                        //            (int32_t)wavelengths[3].lpfOutput[0]);
+                }
             #endif 
         }
         

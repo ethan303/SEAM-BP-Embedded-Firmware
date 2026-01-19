@@ -83,6 +83,12 @@ public:
     -0.003611062188,-0.005975075532,-0.002006653696
     };
 
+    bool meas1_ready = false;
+    bool meas2_ready = false;
+    bool meas3_ready = false;
+    bool meas4_ready = false;
+    bool ppg_debug_ready = false;
+
 private:
 
 uint32_t lastWindowTime = 0;

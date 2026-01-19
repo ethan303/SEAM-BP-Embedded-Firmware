@@ -23,6 +23,10 @@ uint8_t msg[SERIAL_LENGTH];
 
 TaskHandle_t procTask_h;
 TaskHandle_t connTask_h;
+TaskHandle_t debugTask_h;
+
+JsonDocument ppg_debug_json;
+
 
 // Connection Variables:
 WiFiClient espClient; // TCP client
@@ -33,6 +37,8 @@ bool mqtt_connected = false;
 bool ble_connected = false;
 bool wifi_reconn_cooldown = false;
 bool mqtt_reconn_cooldown = false;
+bool wifi_reconnecting = false;
+bool mqtt_reconnecting = false;
 int32_t wifi_cooldown_count = 0;
 int32_t mqtt_cooldown_count = 0;
 int32_t ble_cooldown_count = 0;
@@ -44,16 +50,15 @@ volatile int32_t fifo_head = 0;
 volatile int32_t fifo_tail = 0;
 hw_timer_t* ecg_timer = NULL;
 
-
 // ECG FIFO functions
 bool getSample(uint16_t& sample);
 void pushSample(uint16_t sample);
-
 
 // Connections
 void wifiInit();
 void mqttInit();
 void bleInit();
+void connMaintain();
 
 
 void timeSync();
@@ -64,10 +69,12 @@ void IRAM_ATTR ecgTimerAcq();
 // RTOS tasks
 void task_process(void*);
 void task_connections(void*); // Maintains WiFi, MQTT and BLE connections
+void task_debug(void*); // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
 
 
 ECG myECG;
 PPG myPPG;
+
 
 char debug_mode;
 char ppg_config;
@@ -76,13 +83,7 @@ void setup() {
 	
 	Serial.begin(115200);
 	delay(5000);
-    #if DEBUG
-        // Make sure connected to MQTT and WiFi for running debug setup
-    #else
-    // Use non-debug configuration once we've found the ideal PPG setup
-        Serial.println("SEAM-BP device online, initializing peripherals...");
-    #endif
-
+    
     mqtt_client.setServer(broker_id, broker_port);
 
     pinMode(A1, INPUT); // Analog pin for internal ADC conversions for AD8232
@@ -96,16 +97,15 @@ void setup() {
     timerAlarmWrite(ecg_timer, 4000, true); // Every tick, since divided to 250Hz
     timerAlarmEnable(ecg_timer); // START INTERRUPTS
 
-
-    // wifiInit();
-    // if(WiFi.status() == WL_CONNECTED){
-    //     mqttInit();
-    // }
+    wifiInit();
+    if(WiFi.status() == WL_CONNECTED){
+        mqttInit();
+    }
 
 
     
 	//myECG.begin();
-    //myPPG.begin();
+    myPPG.begin();
 	
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
@@ -114,8 +114,18 @@ void setup() {
 		digitalWrite(LED_BUILTIN, LOW);
 		delay(50);
 	}
-	xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
-    //xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
+
+    #if DEBUG
+        // Make sure connected to MQTT and WiFi for running debug setup
+        // Runs a single debug task for handling everything
+        xTaskCreate(task_debug, "DebugTask", 4096, NULL, 19, &debugTask_h);
+    #else
+    // Use non-debug configuration once we've found the ideal PPG setup
+        Serial.println("SEAM-BP device online, initializing peripherals...");
+        xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
+        xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
+    #endif
+	
   
 }
 
@@ -124,12 +134,6 @@ void task_process(void* param){
     for(;;){ 
 
         myPPG.update();
-        //Serial.printf("FIFO Size: %d\n", fifo_size);
-        // while(getSample(ecg_sample)){
-        //     //sendSerial(0, 0,0,0, ecg_sample);
-        //     myECG.update(ecg_sample);
-
-        // }
 
         vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
     }
@@ -137,87 +141,46 @@ void task_process(void* param){
 
 void task_connections(void* param){
     uint8_t TICK = 100; // 100ms
-    bool wifi_reconnecting = false;
-    bool mqtt_reconnecting = false;
+    
 
     for(;;){
         // Maintain connections & handle reconnections
+        connMaintain();
         
-        // Get states of connections
-        wifi_connected = WiFi.status() == WL_CONNECTED;
-        mqtt_connected = mqtt_client.connected();
-
-        if(wifi_connected){
-            // WiFi connected
-            if(wifi_reconnecting){
-                // If we were reconnecting earlier, set false
-                wifi_reconnecting = false; // signal that we aren't reconnecting anymore
-                //Serial.printf("WiFi connected!\n");
-            }  
-        } else {
-            // not connected,
-            wifi_reconnecting = true; // Signal reconnect
-        }
-        if(mqtt_connected){
-            // MQTT connected
-            if(mqtt_reconnecting){
-                // If we were reconnecting earlier, set false
-                mqtt_reconnecting = false; // signal that we aren't reconnecting anymore
-                //Serial.printf("MQTT connected!\n");
-            }
-        } else {
-            // not connected,
-            mqtt_reconnecting = true; // Signal reconnect
-        }
-
-        if(!wifi_connected && wifi_reconnecting){ // WiFi isn't connected, run cooldown and reconnect sequence
-            if(wifi_reconn_cooldown){ // Allowing time for WiFi to attempt to connect
-                wifi_cooldown_count -= TICK;
-                if(wifi_cooldown_count <= 0){
-                    wifi_reconn_cooldown = false;
-                }
-            } else {
-                // Cooldown ended, check connection status
-                if(WiFi.status() != WL_CONNECTED){
-                    // Failed connection, begin another connection sequence
-                    //Serial.printf("WiFi connection failed, attempting reconnection...\n");
-                    WiFi.begin(ssid, password);
-                    wifi_cooldown_count = 7000;      // load countdown
-                    wifi_reconn_cooldown = true;  // signal giving time for wifi to connect
-                }
-            }
-        } 
-
-        if(!mqtt_connected && wifi_connected && mqtt_reconnecting){
-            if(mqtt_reconn_cooldown){ // Allowing time for MQTT to attempt to connect
-                mqtt_cooldown_count -= TICK;
-                if(mqtt_cooldown_count <= 0){
-                    mqtt_reconn_cooldown = false;
-                }
-            } else {
-                // Cooldown ended, check connection status
-                if(!mqtt_client.connected()){
-                    // Failed connection, begin another connection sequence
-                    //Serial.printf("MQTT broker connection failed, attempting reconnection...\n");
-                    mqtt_client.connect("SEAM-BP Device");
-                    mqtt_cooldown_count = 5000;      // load countdown
-                    mqtt_reconn_cooldown = true;  // signal giving time for wifi to connect
-                }
-            }
-        }
-
-        
-
         if(mqtt_connected){
             mqtt_client.loop(); // Client maintenance loop
         }
         
-
         // Add BLE here later
-
-
         vTaskDelay(pdMS_TO_TICKS(TICK));
     }
+}
+
+void task_debug(void* param){
+    // Task that is only awoken to assemble JSON and send over MQTT
+
+    for(;;){
+        connMaintain();
+        if(mqtt_connected){
+            mqtt_client.loop();
+        }
+
+        myPPG.update();
+        if(myPPG.ppg_debug_ready && mqtt_connected){
+            // Assemble JSON and send
+            // Current values in timeslot 0 for LPF output should be it
+            myPPG.ppg_debug_ready = false; // Trigger false
+            ppg_debug_json["950nm"] = myPPG.wavelengths[0].lpfOutput[0];
+            ppg_debug_json["850nm"] = myPPG.wavelengths[1].lpfOutput[0];
+            ppg_debug_json["810nm"] = myPPG.wavelengths[2].lpfOutput[0];
+            ppg_debug_json["670/770nm"] = myPPG.wavelengths[3].lpfOutput[0];
+            String d_data;
+            serializeJson(ppg_debug_json, d_data);
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    
 }
 
 void IRAM_ATTR ecgTimerAcq(){
@@ -267,6 +230,71 @@ void mqttInit(){
         Serial.printf("MQTT failed connection, retrying in 5 seconds...\n");
     } else {
         Serial.printf("MQTT connected!\n");
+    }
+}
+
+void connMaintain(){
+    uint8_t TICK = 100;
+    wifi_connected = WiFi.status() == WL_CONNECTED;
+    mqtt_connected = mqtt_client.connected();
+
+    if(wifi_connected){
+        // WiFi connected
+        if(wifi_reconnecting){
+            // If we were reconnecting earlier, set false
+            wifi_reconnecting = false; // signal that we aren't reconnecting anymore
+            //Serial.printf("WiFi connected!\n");
+        }  
+    } else {
+        // not connected,
+        wifi_reconnecting = true; // Signal reconnect
+    }
+    if(mqtt_connected){
+        // MQTT connected
+        if(mqtt_reconnecting){
+            // If we were reconnecting earlier, set false
+            mqtt_reconnecting = false; // signal that we aren't reconnecting anymore
+            //Serial.printf("MQTT connected!\n");
+        }
+    } else {
+        // not connected,
+        mqtt_reconnecting = true; // Signal reconnect
+    }
+
+    if(!wifi_connected && wifi_reconnecting){ // WiFi isn't connected, run cooldown and reconnect sequence
+        if(wifi_reconn_cooldown){ // Allowing time for WiFi to attempt to connect
+            wifi_cooldown_count -= TICK;
+            if(wifi_cooldown_count <= 0){
+                wifi_reconn_cooldown = false;
+            }
+        } else {
+            // Cooldown ended, check connection status
+            if(WiFi.status() != WL_CONNECTED){
+                // Failed connection, begin another connection sequence
+                //Serial.printf("WiFi connection failed, attempting reconnection...\n");
+                WiFi.begin(ssid, password);
+                wifi_cooldown_count = 7000;      // load countdown
+                wifi_reconn_cooldown = true;  // signal giving time for wifi to connect
+            }
+        }
+    } 
+
+    if(!mqtt_connected && wifi_connected && mqtt_reconnecting){
+        if(mqtt_reconn_cooldown){ // Allowing time for MQTT to attempt to connect
+            mqtt_cooldown_count -= TICK;
+            if(mqtt_cooldown_count <= 0){
+                mqtt_reconn_cooldown = false;
+            }
+        } else {
+            // Cooldown ended, check connection status
+            if(!mqtt_client.connected()){
+                // Failed connection, begin another connection sequence
+                //Serial.printf("MQTT broker connection failed, attempting reconnection...\n");
+                mqtt_client.connect("SEAM-BP Device");
+                mqtt_cooldown_count = 5000;      // load countdown
+                mqtt_reconn_cooldown = true;  // signal giving time for wifi to connect
+            }
+        }
     }
 }
 
