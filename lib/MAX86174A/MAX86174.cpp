@@ -66,6 +66,7 @@ void MAX86174::setup()
      LED3 => LED3_DRV
      LED5 => LED1_DRV
      
+     
      Flex board 2,
      670nm => LED4_DRV <- SHORTED
      770nm => LED4_DRV <- TO THIS

@@ -7,11 +7,22 @@
 #include "PubSubClient.h"
 
 #define DEBUG 1
-#define TEST_LED 11
+
+// AD8232 -> ESP32S3 pin definitions
+#define LO_N 10
+#define LO_P 9
+#define SDN 6
+
+// ADS1219 -> ESP32S3 pin definitions
+#define RDY 13
+#define RST 12
+
+
+
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "Casa de Willis"
+#define ssid ""
 #define password ""
 
 // MQTT Credentials:
@@ -24,6 +35,7 @@ uint8_t msg[SERIAL_LENGTH];
 TaskHandle_t procTask_h;
 TaskHandle_t connTask_h;
 TaskHandle_t debugTask_h;
+TaskHandle_t ecgAcqTask_h;
 
 JsonDocument ppg_debug_json;
 
@@ -68,9 +80,9 @@ void IRAM_ATTR ecgTimerAcq();
 
 // RTOS tasks
 void task_process(void*);
-void task_connections(void*); // Maintains WiFi, MQTT and BLE connections
-void task_debug(void*); // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
-
+void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
+void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_ecg_acq(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
 
 ECG myECG;
 PPG myPPG;
@@ -86,16 +98,14 @@ void setup() {
     
     mqtt_client.setServer(broker_id, broker_port);
 
-    pinMode(A1, INPUT); // Analog pin for internal ADC conversions for AD8232
+    pinMode(RDY, INPUT); // Input 
 	pinMode(TEST_LED, OUTPUT);
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
 
-    ecg_timer = timerBegin(0, 80, true);
-    timerAttachInterrupt(ecg_timer, &ecgTimerAcq, true);
-    timerAlarmWrite(ecg_timer, 4000, true); // Every tick, since divided to 250Hz
-    timerAlarmEnable(ecg_timer); // START INTERRUPTS
+    // Attach interrupt on RDY pin on AD8232
+    // Attach on pin 5
 
     wifiInit();
     if(WiFi.status() == WL_CONNECTED){
@@ -114,6 +124,10 @@ void setup() {
 		digitalWrite(LED_BUILTIN, LOW);
 		delay(50);
 	}
+
+    // No matter if it's a debug run , we need connections task and ECG acq interrupt & HP task
+    //xTaskCreate(task_ecg_acq, "ECGAcqTask", 1024, NULL, 19, &ecgAcqTask_h);
+
 
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
@@ -183,9 +197,8 @@ void task_debug(void* param){
     
 }
 
-void IRAM_ATTR ecgTimerAcq(){
-    uint16_t sample = analogRead(A1); // Using internal ADC for now
-    pushSample(sample); // Push to ECG fifo
+void IRAM_ATTR ecgRdyISR(){
+    //xTaskNotifyFromISR(ecgAcqTask_h, 0, NULL);
 }
 
 bool getSample(uint16_t& sample){

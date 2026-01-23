@@ -131,7 +131,7 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "192.168.30.119"
+        self.broker = "10.86.24.213"
         self.port = 1883
         self.topic = "seambp/uah/debug_ppg"
 
