@@ -23,62 +23,40 @@ ECG::ECG() {
 
 
 void ECG::begin() {
+    // Initialize ADS1219 module
+    bool status;
+    status = ads1219.begin(); // Uses default, so maps it to Wire(0), which is same bus that MAX86174A is on, as well as default i2c address 0x40
+    if(!status){
+        // Fail to initialize
+        Serial.printf("Failed to initialize ADS1219\n");
+    }
 
 }
 
-void ECG::update(int16_t incomingSample) {
-    rawSample = incomingSample; // Wrapper assign to class object
-    fractional_ms += 2.5f;
+void ECG::update() {
+   
 
-    // If we have accumulated enough for a whole millisecond(s), move it to the main int
-    if (fractional_ms >= 1.0f) {
-        uint64_t whole_ms = (uint64_t)fractional_ms;
-        timestamp += whole_ms;
-        fractional_ms -= whole_ms;
-    }
-    nsamp++;
-    rawSample -= 4100000;
-    baselineUpdate();
-    firFilter();
-    
-    // Base frequency of 400Hz, interpolate to 250Hz for ML
-    // Ratio of 400/250 = 1.6
-    if(splineInterpolator(1.6)){ // If valid sample (or time to read interpolated sample)
-        // We get interpolated sample @ 250Hz
+    while(getSample(rawSample)){
+        nsamp++;
+        baselineUpdate();
+        firFilter();
         
-        mlWindow[ml_index] = ml_sample;
-        ml_index = (ml_index + 1) % ML_WINDOW_SIZE;
-        if(ml_index == 1249){
-            // Ready to send, signal ML send
-            ml_send = true;
+        // Decimate for Heart Beat detection
+        sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
+        pt_count++;
+        if(pt_count == 2){ // We got a 200Hz sample!
+            
+            pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
+            nsamp_pt++;
+            pt_count = 0; // Reset counter
+            sum_pt = 0;
+            
+            ptFiltering();
+            //detectRPeak();
+            //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
         }
     }
     
-    // Decimate for Heart Beat detection
-    sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
-    pt_count++;
-    if(pt_count == 2){ // We got a 200Hz sample!
-        
-        pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
-        nsamp_pt++;
-        pt_count = 0; // Reset counter
-        sum_pt = 0;
-        
-        
-        
-        ptFiltering();
-        //detectRPeak();
-        //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);
-        
-        
-    }
-    
-    #if SENDSERIAL
-
-        // Send filtered signal, raw signal, and integrated signal for debugging
-        //sendSerialECG(nsamp, ecg_bpf_buf[0], rawSample, curr_integrated/10000, marked);
-        marked = 0;
-    #endif
     
 }
 
@@ -727,6 +705,29 @@ bool ECG::getPeakWindow(float* buffer) {
     }
     windowSend = false; // clear after reading
     return true;
+}
+
+bool ECG::getSample(uint32_t& sample){
+    if(fifo_size == 0){
+		return false; // No more samples to pop
+	} else {
+		// Some samples are left to be read
+		sample = ecg_fifo[fifo_head];
+		fifo_head = (fifo_head + 1) % ECG_LEN;
+		fifo_size--;
+		return true;
+	}
+}
+
+void ECG::pushSample(uint32_t sample){
+    // Puts sample into fifo
+	if(fifo_size != ECG_LEN){ 
+		fifo_size++;
+	} else {
+		fifo_head = (fifo_head + 1) % ECG_LEN; // Full, but circular, so keep overwriting and keep size same
+	}
+	ecg_fifo[fifo_tail] = sample;
+	fifo_tail = (fifo_tail + 1) % ECG_LEN;
 }
 
 

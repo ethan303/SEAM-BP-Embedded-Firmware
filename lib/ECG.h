@@ -5,6 +5,7 @@
 #include "pt_bpf_200hz.h"
 #include "ecg_lpf_400hz.h"
 #include "ArduinoJson.h"
+#include "Sparkfun_ADS1219.h"
 
 #define SERIAL_LENGTH 22
 #define DRDY_PIN 6
@@ -58,16 +59,21 @@ struct ecg_feature_packet {
     ECG(); // constructor with DRDY pin
     
     void begin(); // initialize the ECG module
-    void update(int16_t); // update the ECG data
+    void update(); // update the ECG data
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
-    int32_t rawSample; // Latest raw ECG sample
+    uint32_t rawSample; // Latest raw ECG sample
 
-    // Driver Object
-    volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
-    void pushSample(int32_t);
+
+    // FIFO Variables & Functions
+    volatile uint32_t fifo_size = 0;
+    uint16_t ecg_fifo[ECG_LEN];
+    volatile int32_t fifo_head = 0;
+    volatile int32_t fifo_tail = 0;
+    void pushSample(uint32_t);
+    bool getSample(uint32_t&);
 
     bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
@@ -77,6 +83,8 @@ struct ecg_feature_packet {
     float fractional_ms = 0;
 
     bool led_state_ecg = false;
+
+    
 
     bool ml_send = false;
 
@@ -101,7 +109,8 @@ private:
     // Debug features function (dumps full windwo with extracted features marked)
     void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
-    
+    SfeADS1219ArdI2C ads1219;
+
 // ---------- Pins ----------
     uint8_t _drdyPin; // Data Ready pin
 

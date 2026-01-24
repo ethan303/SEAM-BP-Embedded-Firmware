@@ -8,25 +8,26 @@
 
 #define DEBUG 1
 
+// Common I2C bus pins (for both sensors)
+#define SDA 3 // Default pins for no argument Wire.begin(), but want to be certain
+#define SCL 4
+#define I2C_SPEED_FAST 400000
+
 // AD8232 -> ESP32S3 pin definitions
-#define LO_N 10
-#define LO_P 9
 #define SDN 6
 
 // ADS1219 -> ESP32S3 pin definitions
 #define RDY 13
 #define RST 12
 
-
-
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid ""
-#define password ""
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
-#define broker_id "192.168.30.119"
+#define broker_id "10.86.24.213"
 #define broker_port 1883
 
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
@@ -55,16 +56,6 @@ int32_t wifi_cooldown_count = 0;
 int32_t mqtt_cooldown_count = 0;
 int32_t ble_cooldown_count = 0;
 
-// ECG
-volatile uint32_t fifo_size = 0;
-uint16_t ecg_fifo[ECG_LEN];
-volatile int32_t fifo_head = 0;
-volatile int32_t fifo_tail = 0;
-hw_timer_t* ecg_timer = NULL;
-
-// ECG FIFO functions
-bool getSample(uint16_t& sample);
-void pushSample(uint16_t sample);
 
 // Connections
 void wifiInit();
@@ -76,7 +67,8 @@ void connMaintain();
 void timeSync();
 
 
-void IRAM_ATTR ecgTimerAcq();
+void IRAM_ATTR ecgRdyISR();
+void gpioInit();
 
 // RTOS tasks
 void task_process(void*);
@@ -94,15 +86,12 @@ char ppg_config;
 void setup() {
 	
 	Serial.begin(115200);
-	delay(5000);
+	delay(1000);
     
     mqtt_client.setServer(broker_id, broker_port);
 
-    pinMode(RDY, INPUT); // Input 
-	pinMode(TEST_LED, OUTPUT);
-	pinMode(LED_BUILTIN, OUTPUT);
-	digitalWrite(TEST_LED, LOW);
-	digitalWrite(LED_BUILTIN, LOW);
+    gpioInit();
+    
 
     // Attach interrupt on RDY pin on AD8232
     // Attach on pin 5
@@ -112,27 +101,27 @@ void setup() {
         mqttInit();
     }
 
-
-    
-	//myECG.begin();
+    Wire.begin(SDA, SCL, I2C_SPEED_FAST); // Use fast I2C speed for fast sampling
     myPPG.begin();
+	myECG.begin();
+    
 	
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
 		digitalWrite(LED_BUILTIN, HIGH);
-		delay(50);
+		delay(20);
 		digitalWrite(LED_BUILTIN, LOW);
-		delay(50);
+		delay(20);
 	}
 
-    // No matter if it's a debug run , we need connections task and ECG acq interrupt & HP task
-    //xTaskCreate(task_ecg_acq, "ECGAcqTask", 1024, NULL, 19, &ecgAcqTask_h);
+    // No matter if it's a debug run , we need ECG acq interrupt & HP task
+    xTaskCreate(task_ecg_acq, "ECGAcqTask", 1024, NULL, 19, &ecgAcqTask_h);
 
 
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
-        xTaskCreate(task_debug, "DebugTask", 4096, NULL, 19, &debugTask_h);
+        //xTaskCreate(task_debug, "DebugTask", 4096, NULL, 19, &debugTask_h);
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SEAM-BP device online, initializing peripherals...");
@@ -145,9 +134,8 @@ void setup() {
 
 void task_process(void* param){
     uint16_t ecg_sample;
-    for(;;){ 
-
-        myPPG.update();
+    for(;;){
+        //myPPG.update();
 
         vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
     }
@@ -156,7 +144,6 @@ void task_process(void* param){
 void task_connections(void* param){
     uint8_t TICK = 100; // 100ms
     
-
     for(;;){
         // Maintain connections & handle reconnections
         connMaintain();
@@ -179,7 +166,8 @@ void task_debug(void* param){
             mqtt_client.loop();
         }
 
-        myPPG.update();
+        myECG.update();
+        // myPPG.update();
         if(myPPG.ppg_debug_ready && mqtt_connected){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
@@ -198,31 +186,13 @@ void task_debug(void* param){
 }
 
 void IRAM_ATTR ecgRdyISR(){
-    //xTaskNotifyFromISR(ecgAcqTask_h, 0, NULL);
+	// Triggers on RDY pin from ADS1219 when I2C (1kSPS)
+	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+	vTaskNotifyGiveFromISR(ecgAcqTask_h, &xHigherPriorityTaskWoken);
+	portYIELD_FROM_ISR(xHigherPriorityTaskWoken); // Called if acqTask is higher priority
 }
 
-bool getSample(uint16_t& sample){
-    if(fifo_size == 0){
-		return false; // No more samples to pop
-	} else {
-		// Some samples are left to be read
-		sample = ecg_fifo[fifo_head];
-		fifo_head = (fifo_head + 1) % ECG_LEN;
-		fifo_size--;
-		return true;
-	}
-}
 
-void pushSample(uint16_t sample){
-    // Puts sample into fifo
-	if(fifo_size != ECG_LEN){ 
-		fifo_size++;
-	} else {
-		fifo_head = (fifo_head + 1) % ECG_LEN; // Full, but circular, so keep overwriting and keep size same
-	}
-	ecg_fifo[fifo_tail] = sample;
-	fifo_tail = (fifo_tail + 1) % ECG_LEN;
-}
 
 void wifiInit(){
     Serial.printf("Connecting to WiFi...\n");
@@ -244,6 +214,27 @@ void mqttInit(){
     } else {
         Serial.printf("MQTT connected!\n");
     }
+}
+
+void gpioInit(){
+    // Initialize all GPIO peripherals for the device
+
+    // MAX86174A
+    // I2C pins initialized in driver
+    // Interrupt pin here
+
+    // ADS1219
+    pinMode(RDY, INPUT); // (13) Ready pin (attached to interrupt for acquisition)
+    pinMode(RST, INPUT); // (12) Reset pin
+
+    // AD8232
+    
+
+    // Misc
+	pinMode(TEST_LED, OUTPUT);
+	pinMode(LED_BUILTIN, OUTPUT);
+	digitalWrite(TEST_LED, LOW);
+	digitalWrite(LED_BUILTIN, LOW);
 }
 
 void connMaintain(){
