@@ -1,14 +1,14 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 #include "ppg_bpf_150.h"
+#include "definitions.h"
 
-#define SERIAL_LENGTH 20
 #ifndef PPG_H
 #define PPG_H
 
-#define DEBUG 1
 
-#define NBMAX 28
+
+
 
 
 // ============================================================================

@@ -6,34 +6,9 @@
 #include "ecg_lpf_400hz.h"
 #include "ArduinoJson.h"
 #include "Sparkfun_ADS1219.h"
+#include "definitions.h"
 
-#define SERIAL_LENGTH 22
-#define DRDY_PIN 6
-#define CSB_PIN 5
-#define SCK_PIN 36
-#define MOSI_PIN 35
-#define MISO_PIN 37
-#define TEST_LED 11
-#define ECG_LEN 20
-#define HRV_WIN 20
 
-#define FS 400 // CHANGE HERE
-#define TS 1/FS
-#define FS_PT 200
-#define TS_PT 5
-
-// PT Algorithm preprocessor defines (ALL @ 267 Hz)
-#define INIT_SAMPLES FS_PT*2 // # of learning phase samples @ 267 Hz
-#define DERIVATIVE_HISTORY 5
-#define MWI_WINDOW_SIZE 30
-#define BPF_SIZE 76 // may change
-#define SQUARED_SIZE 74
-#define INITIAL_AVG FS_PT // Init to 60bpm to begin with
-#define RR_BUF_SIZE 8
-#define MIN_RR_SAMPLES 200/TS_PT // minimum amount of samples before searching again (200ms @ 267 Hz)
-#define SOFT_RR_SAMPLES 360/TS_PT // If RR interval detected is <= 360ms, could be a T-wave. this tracks # samples for that
-
-#define ML_WINDOW_SIZE 1250
 
 class ECG {
 public:

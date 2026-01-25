@@ -6,30 +6,7 @@
 #include "FreeRTOS.h"
 #include "PubSubClient.h"
 #include "../lib/EventManager.h"
-
-#define DEBUG 0
-
-
-// Common I2C bus pins (for both sensors)
-#define SDA 3 // Default pins for no argument Wire.begin(), but want to be certain
-#define SCL 4
-#define I2C_SPEED_FAST 400000
-
-// AD8232 -> ESP32S3 pin definitions
-#define SDN 18
-
-// ADS1219 -> ESP32S3 pin definitions
-#define RDY 6
-#define RST 12
-#define ECG_LEN 20 // 20 samples max in fifo
-
-// WiFi Credentials:
-#define ssid "ATT9ZCz63e"
-#define password "t883ps9wxyub"
-
-// MQTT Credentials:
-#define broker_id "10.86.24.213"
-#define broker_port 1883
+#include "../lib/definitions.h"
 
 const char* ntpServer = "pool.ntp.org";
 
@@ -41,7 +18,7 @@ TaskHandle_t connTask_h;
 TaskHandle_t debugTask_h;
 TaskHandle_t ecgAcqTask_h;
 TaskHandle_t managerTask_h;
-
+EventGroupHandle_t sysEvent_h;
 
 
 JsonDocument ppg_debug_json;
@@ -65,7 +42,6 @@ void gpio_init();
 
 // Connections
 void wifi_init();
-void mqtt_init();
 void ble_init();
 void conn_maintain();
 void time_sync();
@@ -74,13 +50,20 @@ void time_sync();
 void IRAM_ATTR ecgRdyISR();
 
 
-// RTOS tasks
+/*------- RTOS Tasks -------*/ 
 void task_manager(void*);       // Manages wakeups for events
+// -> Event tasks
 void task_process(void*);
 void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
 void task_data_transmit(void*);
-void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_housekeeping(void*);  // Polls battery
+void task_ble_advertise(void*);
+
+// -> High priority acquisition tasks
 void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
+
+void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+/*------- --------- -------*/ 
 
 ECG myECG;
 PPG myPPG;
@@ -98,9 +81,6 @@ void setup() {
     gettimeofday(&(Manager.time), NULL);
     Serial.printf("Current time read from gettimeofday() before syncing: %ds and %dus\n", Manager.time.tv_sec, Manager.time.tv_usec);
     wifi_init();
-    if(WiFi.status() == WL_CONNECTED){
-        mqtt_init();
-    }
     gpio_init();
     time_sync();
     gettimeofday(&(Manager.time), NULL);
@@ -140,27 +120,65 @@ void setup() {
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SEAM-BP device online, initializing peripherals...");
-        //xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
+        sysEvent_h = xEventGroupCreate();
         xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
-        xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 19, &managerTask_h); // Init manager last
+        xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 18, &procTask_h);
+        xTaskCreate(task_housekeeping, "HousekeepingTask", 4096, NULL, 7, NULL);
+        xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 6, &managerTask_h); // Init manager last
     #endif
 	
   
 }
 
 void task_manager(void* param){
+    uint64_t time_next_event;
+    EventBits_t xBits;
+    uint32_t TICKLESS_THRESHOLD_MS = 2000; // Threshold for when kernel puts device in light sleep
     for(;;){
-        Manager.handle_scheduled_events();
-        vTaskDelay(pdMS_TO_TICKS(Manager.next_event_time_ms));
+
+        Manager.handle_scheduled_events(); // Spins up respective RTOS tasks to execute events
+        // We may be executing an interrupt for sensor acquisition & running task_processing,
+        // so keep that in mind.
+
+        // Before going back to sleep, need to make sure all tasks that involve hardware are done executing
+        // we should do this ONLY if an event is longer than our tickless light sleep threshold, which I've selected for 2s for now (will need to play around with this)
+
+        vTaskDelay(pdMS_TO_TICKS(10)); // Give plenty of time for callbacks to set bits
+
+        while(xEventGroupGetBits(sysEvent_h) != 0){ vTaskDelay(pdMS_TO_TICKS(10)); // Allow other tasks to run
+        }
+        Serial.printf("All tasks managed by task manager complete, checking time for next event...\n");
+        
+        time_next_event = Manager.get_time_until_next_event();
+        Serial.printf("Time for next event: %llu\n", time_next_event);
+        if(time_next_event >= TICKLESS_THRESHOLD_MS){ // We have enough time before the next event to go to sleep
+            // Power down sensors
+            Serial.printf("Powering down sensors and going to \"sleep\"\n");
+            vTaskDelay(pdMS_TO_TICKS(time_next_event));
+            // Sensor power on!
+        } else if(time_next_event <= TICKLESS_THRESHOLD_MS && time_next_event > 0){
+            Serial.printf("Not long enough to go asleep, so we'll just stay awake\n");
+            vTaskDelay(pdMS_TO_TICKS(time_next_event));
+        } else { Serial.printf("Tasks overdue! Relooping task manager!\n"); }// Else, probably 0 or negative, which means we're behind and need to instantly loop and handle events
+        
     }
 }
 
 void task_process(void* param){
     uint16_t ecg_sample;
     for(;;){
-        //myPPG.update();
-        myECG.update();
-        vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
+        
+        while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
+            //myPPG.update();
+            myECG.update();
+            vTaskDelay(pdMS_TO_TICKS(20)); // Wait 20ms before next batch
+
+
+            // Here, met polling register condition and saw that user is no longer touching bottle
+            // set xEventBit to 0 (signal to task_manager that we're done)
+            // Also detachInterrupt here!
+            // Also break from this inner loop to continue blocking!
+        }
     }
 }
 
@@ -182,7 +200,9 @@ void task_connections(void* param){
                 Manager.schedule_event(DATA_TRANSMIT, 15000, false);
             } else {
                 Serial.printf("Transmitting data...\n");
+                mqtt_client.disconnect(); // Force disconnect
             }
+            xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT);
         } else if(ulNotifyValue == 1){
             // Inner loop start: conn_maintain requires multiple iterations of this loop, so this
             // will run multiple times, around 70 times max (7s)
@@ -197,15 +217,24 @@ void task_connections(void* param){
                     running = (millis() - start_time) < reconn_timeout; // Kill running if taking too long
                 }
             }
+            if(!wifi_connected){
+                Manager.schedule_event(RECONNECTION, 15000, false);
+            }
+            xEventGroupClearBits(sysEvent_h, RECONNECTION_BIT);
         }
+        
     }
 }
 
+void task_housekeeping(void* param){
+    for(;;){
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // BLOCK - wait for task manager notification
 
+    }
+}
 
 void task_ecg_acquire(void* param){
     int32_t ecg_adc_val;
-    
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by ISR (super fast notify, faster than binary semaphore)
         // Read the ADS1219 here, push to myECG fifo!
@@ -268,17 +297,6 @@ void wifi_init(){
     }
 }
 
-void mqtt_init(){
-    Serial.printf("Connecting to MQTT broker...\n");
-    mqtt_client.connect("SEAM-BP Device");
-    delay(2000);
-    if(!mqtt_client.connected()){
-        Serial.printf("MQTT failed connection, retrying in 10s...\n");
-        
-    } else {
-        Serial.printf("MQTT connected!\n");
-    }
-}
 
 void gpio_init(){
     // Initialize all GPIO peripherals for the device
@@ -296,9 +314,7 @@ void gpio_init(){
     
 
     // Misc
-	pinMode(TEST_LED, OUTPUT);
 	pinMode(LED_BUILTIN, OUTPUT);
-	digitalWrite(TEST_LED, LOW);
 	digitalWrite(LED_BUILTIN, LOW);
 }
 
@@ -311,7 +327,7 @@ void conn_maintain(){
         if(wifi_reconnecting){
             // If we were reconnecting earlier, set false
             wifi_reconnecting = false; // signal that we aren't reconnecting anymore
-        }  
+        }
     } else {
         // not connected,
         wifi_reconnecting = true; // Signal reconnect

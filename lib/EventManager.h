@@ -8,6 +8,7 @@
 #include "esp32/rtc.h"
 //#include "Adafruit_MAX1704X.h"
 #include "time.h"
+#include "definitions.h"
 
 
 enum eventType{
@@ -38,6 +39,9 @@ class EventManager {
         void data_transmit();
         void reconnection();
         void ble_advertise(); // Should just restart advertising
+
+        uint64_t get_time_until_next_event();
+        void dump_queue();
 
         struct timeval time;
 
