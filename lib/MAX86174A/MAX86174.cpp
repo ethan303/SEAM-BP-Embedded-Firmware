@@ -10,8 +10,9 @@ bool MAX86174::begin(TwoWire &wirePort, uint32_t i2cSpeed)
 
     _i2cPort = &Wire; // Grab which port the user wants us to use
 
-    _i2cPort->begin();
-    _i2cPort->setClock(i2cSpeed);
+    // Don't initialize hardware here, already did it in main.cpp
+    // _i2cPort->begin();
+    // _i2cPort->setClock(i2cSpeed);
 
     _i2caddr = MAX86174_ADDRESS;
 

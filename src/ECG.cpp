@@ -26,11 +26,15 @@ void ECG::begin() {
     // Initialize ADS1219 module
     bool status;
     status = ads1219.begin(); // Uses default, so maps it to Wire(0), which is same bus that MAX86174A is on, as well as default i2c address 0x40
+    status &= ads1219.setInputMultiplexer(ADS1219_CONFIG_MUX_SINGLE_0);
+    status &= ads1219.setConversionMode(ADS1219_CONVERSION_CONTINUOUS);
+    status &= ads1219.setDataRate(ADS1219_DATA_RATE_1000SPS); // HIGH sample freq
+    status &= ads1219.startSync(); // Starts conversions
     if(!status){
-        // Fail to initialize
-        Serial.printf("Failed to initialize ADS1219\n");
+        Serial.printf("Failed to start ADS1219\n");
+    } else {
+        Serial.printf("Successfully started ADS1219\n");
     }
-
 }
 
 void ECG::update() {
@@ -40,21 +44,21 @@ void ECG::update() {
         nsamp++;
         baselineUpdate();
         firFilter();
-        
+        //sendSerialECG(nsamp, ecg_lpf_buf[0], 0, 0, 0);
         // Decimate for Heart Beat detection
-        sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
-        pt_count++;
-        if(pt_count == 2){ // We got a 200Hz sample!
+        // sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
+        // pt_count++;
+        // if(pt_count == 2){ // We got a 200Hz sample!
             
-            pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
-            nsamp_pt++;
-            pt_count = 0; // Reset counter
-            sum_pt = 0;
+        //     pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
+        //     nsamp_pt++;
+        //     pt_count = 0; // Reset counter
+        //     sum_pt = 0;
             
-            ptFiltering();
-            //detectRPeak();
-            //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
-        }
+        //     ptFiltering();
+        //     //detectRPeak();
+        //     //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
+        // }
     }
     
     
@@ -114,23 +118,24 @@ void ECG::baselineUpdate() {
 void ECG::firFilter() {
     // shift raw history buffer
     // numCoefficients_BPF == numCoefficients_LPF
-    for (int i = BPF_SIZE-1; i > 0; i--) {
+    for (int i = 4; i > 0; i--) {
         raw_buf[i] = raw_buf[i - 1];
     }
     raw_buf[0] = rawSample - baseline;
 
-
-    // LPF @ 400Hz BEFORE interpolation
-    for(int j=ML_L-1; j>0; j--){ // Shift LPF buffer
-        ecg_lpf_buf[j] = ecg_lpf_buf[j - 1];
-    }
-
+    // Shift notch output
     float tempsum = 0;
-    for(int i=0; i<ML_L; i++){
-        tempsum += raw_buf[i] * LPF_ML[i];
-    }
-    ecg_lpf_buf[0] = tempsum;
+    ecg_notch_buf[3] = ecg_notch_buf[2];
+    ecg_notch_buf[2] = ecg_notch_buf[1];
+    ecg_notch_buf[1] = ecg_notch_buf[0];
+    ecg_notch_buf[0] = b_notch[0] * raw_buf[0] + b_notch[1] * raw_buf[1] + b_notch[2] * raw_buf[2] 
+                    - a_notch[1] * ecg_notch_buf[1] - a_notch[2] * ecg_notch_buf[2];
 
+    // ECG notch buf now has first stage output, run through butterworth IIR filter now
+    // Shift LPF output
+    ecg_lpf_buf[3] = ecg_lpf_buf[2];
+    ecg_lpf_buf[2] = ecg_lpf_buf[1];
+    ecg_lpf_buf[1] = ecg_lpf_buf[0];
 
 }
 
@@ -707,7 +712,7 @@ bool ECG::getPeakWindow(float* buffer) {
     return true;
 }
 
-bool ECG::getSample(uint32_t& sample){
+bool ECG::getSample(int32_t& sample){
     if(fifo_size == 0){
 		return false; // No more samples to pop
 	} else {
@@ -719,7 +724,7 @@ bool ECG::getSample(uint32_t& sample){
 	}
 }
 
-void ECG::pushSample(uint32_t sample){
+void ECG::pushSample(int32_t sample){
     // Puts sample into fifo
 	if(fifo_size != ECG_LEN){ 
 		fifo_size++;

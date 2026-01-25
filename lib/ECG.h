@@ -14,7 +14,7 @@
 #define MOSI_PIN 35
 #define MISO_PIN 37
 #define TEST_LED 11
-#define ECG_LEN 15
+#define ECG_LEN 20
 #define HRV_WIN 20
 
 #define FS 400 // CHANGE HERE
@@ -64,16 +64,21 @@ struct ecg_feature_packet {
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
-    uint32_t rawSample; // Latest raw ECG sample
+    int32_t rawSample; // Latest raw ECG sample
+    bool ecg_debug_ready;
+
+    // 2nd order IIR 60Hz notch filter @ fs = 1kHz
+    const float b_notch[3] = {0.987588938f, -1.836473945f, 0.987588938f};
+    const float a_notch[3] = {1.000000000f, -1.836473945f, 0.975177876f};
 
 
     // FIFO Variables & Functions
     volatile uint32_t fifo_size = 0;
-    uint16_t ecg_fifo[ECG_LEN];
+    int32_t ecg_fifo[ECG_LEN];
     volatile int32_t fifo_head = 0;
     volatile int32_t fifo_tail = 0;
-    void pushSample(uint32_t);
-    bool getSample(uint32_t&);
+    void pushSample(int32_t);
+    bool getSample(int32_t&);
 
     bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
@@ -88,7 +93,10 @@ struct ecg_feature_packet {
 
     bool ml_send = false;
 
-     int32_t ml_sample;
+    int32_t ml_sample;
+
+    // Driver object
+    SfeADS1219ArdI2C ads1219;
 
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
@@ -109,7 +117,7 @@ private:
     // Debug features function (dumps full windwo with extracted features marked)
     void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
-    SfeADS1219ArdI2C ads1219;
+    
 
 // ---------- Pins ----------
     uint8_t _drdyPin; // Data Ready pin
@@ -122,22 +130,13 @@ private:
     const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
     const uint16_t numCoefficients_BPF = 76; // Number of FIR filter coefficients
  
-    // Fifo variables
-    volatile int8_t fifo_head;
-    volatile int8_t fifo_tail;
-    volatile uint32_t fifo_size;
     
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
-  float raw_buf[BPF_SIZE]; // History buffer for FIR filter
-  float ecg_lpf_buf[ML_L];
-  int32_t mlWindow[500]; // 5 second window -> use this (find latencies) for capturePeakWindow
-  uint32_t ml_index = 0;
-  int32_t finalMLBuffer[1250];
-  uint32_t wait_samples = 50; // Wait for enough samples to arrive
-
- 
+  float raw_buf[4]; // History buffer for FIR filter
+  float ecg_notch_buf[4];
+  float ecg_lpf_buf[4];
 
 
 // ---------- Baseline ----------
