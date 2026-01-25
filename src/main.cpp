@@ -109,8 +109,8 @@ void setup() {
     // Attach interrupt on RDY pin on AD8232
     // Attach on pin 5
 
-    Manager.schedule_event(DATA_TRANSMIT, 5000, true);
-    // Manager.schedule_event(RECONNECTION, 5000, true);
+    Manager.schedule_event(DATA_TRANSMIT, 10000, false);
+    Manager.schedule_event(RECONNECTION, 15000, false);
 
     
 
@@ -142,7 +142,7 @@ void setup() {
         Serial.println("SEAM-BP device online, initializing peripherals...");
         //xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 19, &procTask_h);
         xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
-        xTaskCreate(task_manager, "ManagerTask", 4096, NULL, 19, &managerTask_h); // Init manager last
+        xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 19, &managerTask_h); // Init manager last
     #endif
 	
   
@@ -168,23 +168,36 @@ void task_connections(void* param){
     uint8_t TICK = 100; // 100ms
     bool running = false;
     uint32_t ulNotifyValue;
+    uint32_t reconn_timeout = 12000; // Kill the reconnection if it lasts more than 12 seconds
     for(;;){
         ulNotifyValue = ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // BLOCK until woken up by manager
 
-
-        Serial.printf("Received notification value: %d\n", ulNotifyValue);
-        // Inner loop start: conn_maintain requires multiple iterations of this loop, so this
-        // will run multiple times, around 70 times max (7s)
-        // We'll give it one attempt to reconnect, set a flag to signal working or when it's done
-        running = true;
-        while(running){
-            conn_maintain(); // Maintain connection, try and reconnect if disconnected
-            if(mqtt_connected){
-                mqtt_client.loop();
+        if(ulNotifyValue == 0){
+            Serial.printf("Attempting data transmission...\n");
+            // Can't stay connected to MQTT during light sleep, so try connection here
+            mqtt_client.connect("SEAM-BP Device");
+            delay(2000);
+            if(!mqtt_client.connected()){
+                Serial.printf("MQTT Broker connection failed... rescheduling transmission\n");
+                Manager.schedule_event(DATA_TRANSMIT, 15000, false);
+            } else {
+                Serial.printf("Transmitting data...\n");
             }
-            running = false;
+        } else if(ulNotifyValue == 1){
+            // Inner loop start: conn_maintain requires multiple iterations of this loop, so this
+            // will run multiple times, around 70 times max (7s)
+            // We'll give it one attempt to reconnect, set a flag to signal working or when it's done
+            Serial.printf("Reconnecting...\n");
+            uint64_t start_time = millis();
+            running = true;
+            while(running){
+                conn_maintain(); // Maintain connection to WiFi, try and reconnect if disconnected
+                running = !wifi_connected; // if wifi connected, end task
+                if(millis() - start_time < reconn_timeout){
+                    running = (millis() - start_time) < reconn_timeout; // Kill running if taking too long
+                }
+            }
         }
-
     }
 }
 
@@ -292,30 +305,18 @@ void gpio_init(){
 void conn_maintain(){
     uint8_t TICK = 100;
     wifi_connected = WiFi.status() == WL_CONNECTED;
-    mqtt_connected = mqtt_client.connected();
 
     if(wifi_connected){
         // WiFi connected
         if(wifi_reconnecting){
             // If we were reconnecting earlier, set false
             wifi_reconnecting = false; // signal that we aren't reconnecting anymore
-            //Serial.printf("WiFi connected!\n");
         }  
     } else {
         // not connected,
         wifi_reconnecting = true; // Signal reconnect
     }
-    if(mqtt_connected){
-        // MQTT connected
-        if(mqtt_reconnecting){
-            // If we were reconnecting earlier, set false
-            mqtt_reconnecting = false; // signal that we aren't reconnecting anymore
-            //Serial.printf("MQTT connected!\n");
-        }
-    } else {
-        // not connected,
-        mqtt_reconnecting = true; // Signal reconnect
-    }
+    
 
     if(!wifi_connected && wifi_reconnecting){ // WiFi isn't connected, run cooldown and reconnect sequence
         if(wifi_reconn_cooldown){ // Allowing time for WiFi to attempt to connect
@@ -334,24 +335,6 @@ void conn_maintain(){
             }
         }
     } 
-
-    if(!mqtt_connected && wifi_connected && mqtt_reconnecting){
-        if(mqtt_reconn_cooldown){ // Allowing time for MQTT to attempt to connect
-            mqtt_cooldown_count -= TICK;
-            if(mqtt_cooldown_count <= 0){
-                mqtt_reconn_cooldown = false;
-            }
-        } else {
-            // Cooldown ended, check connection status
-            if(!mqtt_client.connected()){
-                // Failed connection, begin another connection sequence
-                //Serial.printf("MQTT broker connection failed, attempting reconnection...\n");
-                mqtt_client.connect("SEAM-BP Device");
-                mqtt_cooldown_count = 5000;      // load countdown
-                mqtt_reconn_cooldown = true;  // signal giving time for wifi to connect
-            }
-        }
-    }
 }
 
 void time_sync(){
