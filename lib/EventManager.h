@@ -27,7 +27,7 @@ class EventManager {
         
         struct event {
             eventType type;
-            uint64_t scheduled_time_ms; // Time in milliseconds when the event is scheduled
+            int64_t scheduled_time_ms; // Time in milliseconds when the event is scheduled
             const char* description;
             void (EventManager::*callback)(); // Function to call when the event is handled
             bool periodic;
@@ -40,8 +40,7 @@ class EventManager {
         void reconnection();
         void ble_advertise(); // Should just restart advertising
 
-        uint64_t get_time_until_next_event();
-        void dump_queue();
+        int64_t get_time_until_next_event();
 
         struct timeval time;
 

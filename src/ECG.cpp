@@ -28,8 +28,8 @@ void ECG::begin() {
     status = ads1219.begin(); // Uses default, so maps it to Wire(0), which is same bus that MAX86174A is on, as well as default i2c address 0x40
     status &= ads1219.setInputMultiplexer(ADS1219_CONFIG_MUX_SINGLE_0);
     status &= ads1219.setConversionMode(ADS1219_CONVERSION_CONTINUOUS);
-    status &= ads1219.setDataRate(ADS1219_DATA_RATE_1000SPS); // HIGH sample freq
-    status &= ads1219.startSync(); // Starts conversions
+    status &= ads1219.setDataRate(ADS1219_DATA_RATE_330SPS); // HIGH sample freq
+    //status &= ads1219.startSync(); // Starts conversions
     if(!status){
         Serial.printf("Failed to start ADS1219\n");
     } else {
@@ -37,29 +37,29 @@ void ECG::begin() {
     }
 }
 
-void ECG::update() {
+void ECG::update(int32_t incoming_sample) {
    
+    rawSample = incoming_sample;
 
-    while(getSample(rawSample)){
-        nsamp++;
-        baselineUpdate();
-        firFilter();
-        //sendSerialECG(nsamp, ecg_lpf_buf[0], 0, 0, 0);
-        // Decimate for Heart Beat detection
-        // sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
-        // pt_count++;
-        // if(pt_count == 2){ // We got a 200Hz sample!
-            
-        //     pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
-        //     nsamp_pt++;
-        //     pt_count = 0; // Reset counter
-        //     sum_pt = 0;
-            
-        //     ptFiltering();
-        //     //detectRPeak();
-        //     //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
-        // }
-    }
+    nsamp++;
+    baselineUpdate();
+    firFilter();
+    //sendSerialECG(nsamp, ecg_lpf_buf[0], 0, 0, 0);
+    // Decimate for Heart Beat detection
+    // sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
+    // pt_count++;
+    // if(pt_count == 2){ // We got a 200Hz sample!
+        
+    //     pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
+    //     nsamp_pt++;
+    //     pt_count = 0; // Reset counter
+    //     sum_pt = 0;
+        
+    //     ptFiltering();
+    //     //detectRPeak();
+    //     //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
+    // }
+
     
     
 }
@@ -109,7 +109,6 @@ void ECG::baselineUpdate() {
     baselineCount++;
     if (baselineCount >= baselineWindow) {
         baseline = sumBaseline / baselineWindow;
-        ECG_Features.bl_amplitude = baseline;
         sumBaseline = 0;
         baselineCount = 0;
     }

@@ -6,11 +6,11 @@
 #define I2C_SPEED_FAST 400000
 
 // AD8232 -> ESP32S3 pin definitions
-#define SDN 18
+#define PIN_LOP 14
+#define PIN_LON 15
 
 // ADS1219 -> ESP32S3 pin definitions
-#define RDY 6
-#define RST 12
+#define PIN_RDY 6
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
@@ -18,7 +18,7 @@
 #define password "t883ps9wxyub"
 
 // MQTT Credentials:
-#define broker_id "10.86.24.213"
+#define broker_id "192.168.1.159"
 #define broker_port 1883
 
 // Event group bits for event tasks
@@ -31,7 +31,7 @@
 
 
 // ECG -------------------------------------------------------
-#define SERIAL_LENGTH 22
+#define SERIAL_LENGTH 18
 #define HRV_WIN 20
 #define FS 400 // CHANGE HERE
 #define TS 1/FS
@@ -51,3 +51,10 @@
 
 // PPG
 #define NBMAX 28
+
+// BLE UUIDs
+#define SERVICE_UUID        "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+#define HR_CHAR_UUID        "6e400010-b5a3-f393-e0a9-e50e24dcca9e"
+#define HRV_CHAR_UUID       "6e400011-b5a3-f393-e0a9-e50e24dcca9e"
+#define BATTERY_SERVICE_UUID "180F"
+#define BATTERY_CHARACTERISTIC_UUID "2A19"  // Standard BLE UUID for battery level

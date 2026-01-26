@@ -34,7 +34,7 @@ struct ecg_feature_packet {
     ECG(); // constructor with DRDY pin
     
     void begin(); // initialize the ECG module
-    void update(); // update the ECG data
+    void update(int32_t); // update the ECG data
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
