@@ -4,7 +4,7 @@
 
 extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
-
+extern SemaphoreHandle_t i2c_lock;
 
 PPG::PPG(){
     // Create MAX86174 object
@@ -84,12 +84,17 @@ void PPG::begin() {
 }
 
 void PPG::update() {
-
+    xSemaphoreTake(i2c_lock, portMAX_DELAY);
     auto numNewSamples = checkSamples();
+    xSemaphoreGive(i2c_lock);
+    
     static uint32_t current_time = millis();
+    
     while(!empty()){
         
+        
         readSample();
+        
       //  hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
       //  lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
 

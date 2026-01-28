@@ -7,7 +7,8 @@
 #include "ArduinoJson.h"
 #include "Sparkfun_ADS1219.h"
 #include "definitions.h"
-
+#include "filters/ecg_lpf_hf.h"
+#include "NimBLEDevice.h"
 
 
 class ECG {
@@ -42,9 +43,6 @@ struct ecg_feature_packet {
     int32_t rawSample; // Latest raw ECG sample
     bool ecg_debug_ready;
 
-    // 2nd order IIR 60Hz notch filter @ fs = 1kHz
-    const float b_notch[3] = {0.987588938f, -1.836473945f, 0.987588938f};
-    const float a_notch[3] = {1.000000000f, -1.836473945f, 0.975177876f};
 
 
     // FIFO Variables & Functions
@@ -62,7 +60,9 @@ struct ecg_feature_packet {
     uint64_t timestamp = 0;
     float fractional_ms = 0;
 
-    bool led_state_ecg = false;
+    
+    bool pt_samp_ready = false;
+    int32_t pt_sample;
 
     
 
@@ -81,21 +81,17 @@ private:
     // Pan-Tompkins algorithm functions
     float panTompkinsDerivative(); // 5-point derivative filter
     void ptFiltering();
-    void sendSerialECG(uint32_t, int32_t, int32_t, int32_t, int32_t);
+    void sendSerialECG(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
     void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
     void extractFeatures(uint32_t, int);
     void updateHRV(int32_t rr); // input is rr in ms
-
-    // Interpolation and sending to ML
-    bool splineInterpolator(float);
 
     // Debug features function (dumps full windwo with extracted features marked)
     void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
     
 
-// ---------- Pins ----------
-    uint8_t _drdyPin; // Data Ready pin
+
 
 // ---------- Sampling / timing ----------
 
@@ -109,9 +105,12 @@ private:
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
-  float raw_buf[4]; // History buffer for FIR filter
-  float ecg_notch_buf[4];
-  float ecg_lpf_buf[4];
+  float raw_buf[HF_LPF_L]; // History buffer for FIR filter
+  float ecg_hf_lpf_buf[HF_LPF_L];
+  float ecg_data_buf[HF_LPF_L];
+  uint8_t ds_count = 0;
+  int64_t ds_sum = 0;
+  
 
 
 // ---------- Baseline ----------
@@ -197,7 +196,7 @@ float prev_slope = 0; // Slope tracking for T wave supression in SOFT refractory
 
 int32_t sum_pt = 0;
 uint16_t pt_count = 0;
-int32_t pt_sample;
+
 
 JsonDocument feature_doc;
 JsonDocument ml_data;

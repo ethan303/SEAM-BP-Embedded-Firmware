@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLa
 from PyQt5.QtCore import pyqtSlot, QThread, pyqtSignal
 import paho.mqtt.client as mqtt
 import json
+import struct
 
 # --- Configuration ---
 WINDOW_SIZE = 400     # Number of samples to keep on screen
@@ -81,20 +82,22 @@ class DebugWindow(QMainWindow):
     @pyqtSlot(dict)
     def update_data_slot(self, packet):
         """
-        The SLOT. Connect your QThread signal to this method.
-        Expected packet on 'seambp/uah/debug_ecg: "DATA"
+        Slot function, reads and updates UI
+        Expected packet on 'seambp/uah/debug_ecg: [array]
         Expected packet on 'seambp/uah/debug_ppg: { "950nm" : <VAL>, "850nm" : <VAL>, "810nm" : <VAL>, "670/770nm" : <VAL>}
         """
 
         if "ECG" in packet:
-            # Roll ECG buffer
-            self.buffer_ecg[:-1] = self.buffer_ecg[1:]
+            for s in packet["ECG"]:
+                # Roll ECG buffer
+                self.buffer_ecg[:-1] = self.buffer_ecg[1:]
 
-            # Insert new val
-            self.buffer_ecg[-1] = int(packet[3:]) # Get val
+                # Insert new val
+                self.buffer_ecg[-1] = s
 
-            # Update plot
-            self.curve_ecg.setData(self.buffer_ecg)
+                # Update plot
+                self.curve_ecg.setData(self.buffer_ecg)
+
         else:
 
             # Roll PPG buffers
@@ -131,9 +134,11 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "10.86.24.213"
+        self.broker = "192.168.1.159"
         self.port = 1883
-        self.topic = "seambp/uah/debug_ppg"
+        self.topic_ppg = "seambp/uah/debug_ppg"
+        self.topic_ecg = "seambp/uah/debug_ecg"
+
 
         # MQTT definitions
         self.client = mqtt.Client() # Create mqtt client
@@ -148,17 +153,29 @@ class MqttThread(QThread): # QThread derived class
     def on_connect(self, client, userdata, flags, rc):
         # Once connected, call subscribe to topic for debugging
         print(f"Connected with result code {rc}")
-        self.client.subscribe(self.topic)
-        self.client.subscribe("seambp/uah/debug_ecg")
-        print(f"Subcribed to topic: {self.topic}")
+        self.client.subscribe(self.topic_ppg)
+        self.client.subscribe(self.topic_ecg)
+        print(f"Subcribed to topic: {self.topic_ppg}")
+        print(f"Subcribed to topic: {self.topic_ecg}")
 
     def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic
+        
+
         if message.topic == "seambp/uah/debug_ecg":
+            ecg_dict = {"ECG" : []}
             # We received on debug ECG topic, so handle this case
-            incoming_data = message.payload.decode('utf-8')
-            i_data = "ECG" + incoming_data
-            self.data_signal.emit(i_data)
+            msg_size = len(message.payload) # payload size in bytes
+            while msg_size > 0:
+                # Read in 4 byte chunks
+                curr_samp = int.from_bytes(message.payload[:4], byteorder="little", signed=True)
+                ecg_dict["ECG"].append(curr_samp)
+                message.payload = message.payload[4:]
+                msg_size -= 4
+            
+            ecg_temp_dict = ecg_dict.copy()
+            self.data_signal.emit(ecg_temp_dict) # emit the copied payload array (so we can erase the original)
+            ecg_dict.clear()
         else:
             # Else, received on PPG debug topic
             try:

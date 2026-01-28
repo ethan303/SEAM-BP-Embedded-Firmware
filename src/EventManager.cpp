@@ -89,7 +89,7 @@ int64_t EventManager::get_time_until_next_event(){
     } else {
         time_left = 0; // Else, already passed or need to do it RIGHT NOW
     }
-    Serial.printf("TASK MANAGER: Scheduled time for next event: %lld\n", (time_left));
+    //Serial.printf("TASK MANAGER: Scheduled time for next event: %lld\n", (time_left));
     return time_left;
 }
 

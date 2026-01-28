@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <math.h>
 
+extern NimBLECharacteristic* HrChar;
+extern NimBLECharacteristic* HrvChar;
+extern bool ble_connected;
 
 ECG::ECG() {
     // Initialize Pan-Tompkins buffers
@@ -28,8 +31,11 @@ void ECG::begin() {
     status = ads1219.begin(); // Uses default, so maps it to Wire(0), which is same bus that MAX86174A is on, as well as default i2c address 0x40
     status &= ads1219.setInputMultiplexer(ADS1219_CONFIG_MUX_SINGLE_0);
     status &= ads1219.setConversionMode(ADS1219_CONVERSION_CONTINUOUS);
-    status &= ads1219.setDataRate(ADS1219_DATA_RATE_330SPS); // HIGH sample freq
-    //status &= ads1219.startSync(); // Starts conversions
+    status &= ads1219.setDataRate(ADS1219_DATA_RATE_1000SPS); // HIGH sample freq
+    #if DEBUG
+        status &= ads1219.startSync(); // Starts conversions if in debug mode (always running)
+    #endif
+    
     if(!status){
         Serial.printf("Failed to start ADS1219\n");
     } else {
@@ -44,24 +50,17 @@ void ECG::update(int32_t incoming_sample) {
     nsamp++;
     baselineUpdate();
     firFilter();
-    //sendSerialECG(nsamp, ecg_lpf_buf[0], 0, 0, 0);
-    // Decimate for Heart Beat detection
-    // sum_pt += ecg_lpf_buf[0]; // Take from LPF data first @ 400Hz
-    // pt_count++;
-    // if(pt_count == 2){ // We got a 200Hz sample!
+    ds_count++;
+    if(ds_count >= 5){ // Decimation to 200Hz after LPF
+        pt_samp_ready = true; // -> for debugging purposes, for synchronizing sending PT samples over MQTT
+        ds_count = 0; // Reset count
+        pt_sample = (int32_t)ecg_hf_lpf_buf[0];
+        nsamp_pt++;
+        //sendSerialECG(0, 0, 0, pt_sample);
+        // ptFiltering();
+        // detectRPeak();
         
-    //     pt_sample = sum_pt >> 1; // Fast division of 2 for averaging
-    //     nsamp_pt++;
-    //     pt_count = 0; // Reset counter
-    //     sum_pt = 0;
-        
-    //     ptFiltering();
-    //     //detectRPeak();
-    //     //sendSerialECG(nsamp, ecg_bpf_buf[0], mlWindow[ml_index-1], curr_integrated/100000, marked);   
-    // }
-
-    
-    
+    }
 }
 
 void ECG::ptFiltering(){
@@ -117,24 +116,18 @@ void ECG::baselineUpdate() {
 void ECG::firFilter() {
     // shift raw history buffer
     // numCoefficients_BPF == numCoefficients_LPF
-    for (int i = 4; i > 0; i--) {
+    for (int i = HF_LPF_L - 1; i > 0; i--) {
         raw_buf[i] = raw_buf[i - 1];
+        ecg_hf_lpf_buf[i] = ecg_hf_lpf_buf[i - 1];
     }
     raw_buf[0] = rawSample - baseline;
 
-    // Shift notch output
+    // Convolution
     float tempsum = 0;
-    ecg_notch_buf[3] = ecg_notch_buf[2];
-    ecg_notch_buf[2] = ecg_notch_buf[1];
-    ecg_notch_buf[1] = ecg_notch_buf[0];
-    ecg_notch_buf[0] = b_notch[0] * raw_buf[0] + b_notch[1] * raw_buf[1] + b_notch[2] * raw_buf[2] 
-                    - a_notch[1] * ecg_notch_buf[1] - a_notch[2] * ecg_notch_buf[2];
-
-    // ECG notch buf now has first stage output, run through butterworth IIR filter now
-    // Shift LPF output
-    ecg_lpf_buf[3] = ecg_lpf_buf[2];
-    ecg_lpf_buf[2] = ecg_lpf_buf[1];
-    ecg_lpf_buf[1] = ecg_lpf_buf[0];
+    for(int i = 0; i < HF_LPF_L; i++){
+        tempsum += raw_buf[i] * HF_ECG_LPF[i];
+    }
+    ecg_hf_lpf_buf[0] = tempsum;
 
 }
 
@@ -152,45 +145,7 @@ float ECG::panTompkinsDerivative() {
     return deriv;
 }
 
-bool ECG::splineInterpolator(float ratio){ // Desired input ratio parameter => curr/target
-    static int32_t buf[4];
-    static float phase = 0;
-    static uint8_t filled = 0;
-    // Shift buf
-    buf[0] = buf[1];
-    buf[1] = buf[2];
-    buf[2] = buf[3];
-    buf[3] = ecg_lpf_buf[0];
 
-    if(filled < 4){
-        filled++;
-        return false;
-    }
-    phase += 1.0f; // Add phase sample count
-    if(phase < ratio){ // Not time yet
-        return false;
-    }
-
-    // Else, sample ready to be computed
-    float t = 1.0f - (phase - ratio); // Time offset?
-
-    phase -= ratio;
-
-    float t2 = t*t; // t^2
-    float t3 = t2*t; // t^3
-    float p0 = (float)buf[0];
-    float p1 = (float)buf[1];
-    float p2 = (float)buf[2];
-    float p3 = (float)buf[3];
-    float result = 0.5*((2.0*p1) + (-p0+p2)*t + (2*p0-5*p1+4*p2-p3)*t2
-                    + (-p0+3*p1-3*p2+p3)*t3);
-
-    ml_sample = (int32_t)result;
-    return true;
-
-
-
-}
 
 void ECG::detectRPeak() {
 // Robust peak detection state machine
@@ -198,7 +153,7 @@ void ECG::detectRPeak() {
         // Precondition that buffers and filters are intialized
         case INIT:
             // This state is to allow initial filter fill not to skew thresholds in learning phase
-            if(nsamp_pt < 750){
+            if(nsamp_pt < 500){
                 // LET EVERYTHING STABILIZE
                 if(nsamp_pt == 0){
                     Serial.printf("Initializing system...\n");
@@ -578,8 +533,8 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
 
     Serial.printf("ECG Feature Dump\n");
     Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
-    digitalWrite(LED_BUILTIN, !led_state_ecg);
-    led_state_ecg = !led_state_ecg;
+    // digitalWrite(LED_BUILTIN, !led_state_ecg);
+    // led_state_ecg = !led_state_ecg;
     Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
     Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
     Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
@@ -590,6 +545,14 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
     ECG_feature_packet.heart_rate = (60000.0f/ECG_Features.rr_interval);
     ECG_feature_packet.hrv = ECG_Features.hrv;
     ECG_feature_packet.rp_time = ECG_Features.r_peak_time;
+
+    if(ble_connected){
+        Serial.printf("Sending features over BLE...\n");
+        HrChar->setValue((uint8_t*)&ECG_feature_packet.heart_rate, sizeof(ECG_feature_packet.heart_rate));
+        HrChar->notify();
+        HrvChar->setValue((uint8_t*)&ECG_feature_packet.hrv, sizeof(ECG_feature_packet.hrv));
+        HrvChar->notify();
+    }
     
     feature_ready = true;
      // Capture the 250Hz interpolated signal
@@ -736,42 +699,34 @@ void ECG::pushSample(int32_t sample){
 
 
 
-void ECG::sendSerialECG(uint32_t timestamp, int32_t bpf_filt, int32_t raw, int32_t integrated, int32_t marked){
+void ECG::sendSerialECG(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg){
   msg[0] = 0x55; // Header
 
-  msg[1] = (uint8_t)(timestamp & 0xFF);
-  msg[2] = (uint8_t)((timestamp >> 8) & 0xFF);
-  msg[3] = (uint8_t)((timestamp >> 16) & 0xFF);
-  msg[4] = (uint8_t)((timestamp >> 24) & 0xFF);
 
-  msg[5] = (uint8_t)(bpf_filt & 0xFF);
-  msg[6] = (uint8_t)((bpf_filt >> 8) & 0xFF);
-  msg[7] = (uint8_t)((bpf_filt >> 16) & 0xFF);
-  msg[8] = (uint8_t)((bpf_filt >> 24) & 0xFF);
+  msg[1] = (uint8_t)(wl1 & 0xFF);
+  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
+  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
+  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
 
-  msg[9] = (uint8_t)(raw & 0xFF);
-  msg[10] = (uint8_t)((raw >> 8) & 0xFF);
-  msg[11] = (uint8_t)((raw >> 16) & 0xFF);
-  msg[12] = (uint8_t)((raw >> 24) & 0xFF);
+  msg[5] = (uint8_t)((wl2 & 0xFF));
+  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
+  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
+  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
 
-  msg[13] = (uint8_t)(integrated & 0xFF);
-  msg[14] = (uint8_t)((integrated >> 8) & 0xFF);
-  msg[15] = (uint8_t)((integrated >> 16) & 0xFF);
-  msg[16] = (uint8_t)((integrated >> 24) & 0xFF);
+  msg[9] = (uint8_t)((wl3 & 0xFF));
+  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
+  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
+  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
 
-  msg[17] = (uint8_t)(marked & 0xFF);
-  msg[18] = (uint8_t)((marked >> 8) & 0xFF);
-  msg[19] = (uint8_t)((marked >> 16) & 0xFF);
-  msg[20] = (uint8_t)((marked >> 24) & 0xFF);
+  msg[13] = (uint8_t)((ecg & 0xFF));
+  msg[14] = (uint8_t)((ecg >> 8) & 0xFF);
+  msg[15] = (uint8_t)((ecg >> 16) & 0xFF);
+  msg[16] = (uint8_t)((ecg >> 24) & 0xFF);
 
 
   msg[SERIAL_LENGTH-1] = msg[1];
   for(int i=2; i<SERIAL_LENGTH-1; i++){
     msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
   }
-
   Serial.write(msg, SERIAL_LENGTH);
-
-  Serial.flush();
-
 }
