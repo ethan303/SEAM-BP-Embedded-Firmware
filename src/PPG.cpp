@@ -85,7 +85,7 @@ void PPG::begin() {
 
 void PPG::update() {
     xSemaphoreTake(i2c_lock, portMAX_DELAY);
-    auto numNewSamples = checkSamples();
+    uint16_t numNewSamples = checkSamples();
     xSemaphoreGive(i2c_lock);
     
     static uint32_t current_time = millis();
@@ -108,7 +108,6 @@ void PPG::update() {
         int wl = -1;
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: wl = 0; meas1_ready = true; /*Serial.printf("MEAS1 READY\n");*/ break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS2_PPG2: wl = 1; meas2_ready = true; /*Serial.printf("MEAS2 READY\n");*/ break;  // 850nm on PD2 (PD2 on chip)
             case MAX86174_TAG_MEAS3_PPG2: wl = 2; meas3_ready = true; /*Serial.printf("MEAS3 READY\n");*/ break;  // 810nm on PD2 (PD2 on chip)
             case MAX86174_TAG_MEAS4_PPG2: wl = 3; meas4_ready = true; /*Serial.printf("MEAS4 READY\n");*/ break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
         }
@@ -118,8 +117,9 @@ void PPG::update() {
             lpFilter(wavelengths[wl], input);
             
             #if DEBUG == 1
-                if(meas1_ready && meas2_ready && meas3_ready && meas4_ready){
+                if(meas1_ready && meas3_ready && meas4_ready){
                     // All samples ready, assemble csv row
+                    nsamp_ppg++; // Increment for all wavelengths (100Hz)
                     #if EXPERIMENTAL == 1
                         Serial.printf("%d,%d,%d,%d\n", wavelengths[0].lpfOutput[0],
                                                        wavelengths[1].lpfOutput[0], 
@@ -127,7 +127,6 @@ void PPG::update() {
                                                        wavelengths[3].lpfOutput[0]);
                     #endif
                     meas1_ready = false;
-                    meas2_ready = false;
                     meas3_ready = false;
                     meas4_ready = false;
                     ppg_debug_ready = true; // Trigger to main.cpp processing task that ppg samples ready
@@ -139,13 +138,7 @@ void PPG::update() {
                         //            (int32_t)wavelengths[3].lpfOutput[0]);
                 }
             #endif 
-        }
-        
-        // hpfFilter(wavelengths[wl], raw_sample.val);               // Apply high-pass filter first (removes baseline drift)
-        // lpfFilter(wavelengths[wl]);                       // Apply low-pass filter on HPF output (removes high-frequency noise)
-
-        
-        
+        }  
     }
 }
 

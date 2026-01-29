@@ -1,20 +1,21 @@
 import sys
 import numpy as np
 import pyqtgraph as pg
-from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel
+from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel, QPushButton
 from PyQt5.QtCore import pyqtSlot, QThread, pyqtSignal
 import paho.mqtt.client as mqtt
 import json
-import struct
+import csv
+from datetime import datetime
 
 # --- Configuration ---
-WINDOW_SIZE = 400     # Number of samples to keep on screen
+WINDOW_SIZE = 600     # Number of samples to keep on screen
 DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
 
 class DebugWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Biosignal Debugger (4x PPG + 1x ECG)")
+        self.setWindowTitle("SEAM-BP Waveform Debugger (3x PPG + 1x ECG)")
         self.resize(1200, 800)
 
         # 1. Main Layout
@@ -32,15 +33,42 @@ class DebugWindow(QMainWindow):
         self.ptr = 0
         self.buffer_ecg = np.zeros(WINDOW_SIZE)
         self.buffer_950 = np.zeros(WINDOW_SIZE)
-        self.buffer_850 = np.zeros(WINDOW_SIZE)
         self.buffer_810  = np.zeros(WINDOW_SIZE)
         self.buffer_670_770 = np.zeros(WINDOW_SIZE)
 
+        self.csv_buf_ecg = []
+        self.csv_buf_950 = []
+        self.csv_buf_810 = []
+        self.csv_buf_670_770 = []
+        self.timestamp_ecg = []
+        self.timestamp_ppg = []
+
         # 4. Setup Graphs
         self.setup_plots()
+    
+    def closeEvent(self, event):
+        # Will be called either when the application window is closed
+        current_date = datetime.now().strftime("%m-%d_%H-%M")
+        csv_filename = str(current_date) + "_seambp_debug_data.csv"
+        print("Writing debug data to file " + csv_filename)
+        with open(csv_filename, 'w', newline='') as csvfile:
+            csv_writer = csv.writer(csvfile, delimiter=',')
+            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
+            # ECG will always be bigger, have a conditional to check if we ran out of PPG samples yet
+            for i in range(len(self.csv_buf_ecg)):
+                if i < len(self.csv_buf_950):
+                    csv_writer.writerow([self.timestamp_ecg[i], self.csv_buf_ecg[i], self.timestamp_ppg[i], self.csv_buf_950[i], self.csv_buf_810[i], self.csv_buf_670_770[i]])
+                else:
+                    csv_writer.writerow([self.timestamp_ecg[i], self.csv_buf_ecg[i]])
+        print("Wrote data to file -> ", csv_filename)
+
+            
+
+
+
 
     def setup_plots(self):
-        """Configures the PyQtGraph canvas and the 4 stacked plots."""
+        """ Configures the PyQtGraph plots """
         # Global Look: Dark background, light text
         pg.setConfigOption('background', '#0d0d0d')
         pg.setConfigOption('foreground', '#d0d0d0')
@@ -52,20 +80,17 @@ class DebugWindow(QMainWindow):
         # --- Plot 1: ECG (Yellow) ---
         self.p_ecg = self.graphics_layout.addPlot(row=0, col=0, title="ECG Lead I")
         self.p_ecg.setLabel('left', 'ADC', units='raw')
-        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=2)) # Gold
+        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=1.5)) # Gold
         self.p_ecg.showGrid(x=True, y=True, alpha=0.2)
 
-        self.p_950 = self.graphics_layout.addPlot(row=1, col=0, title="PPG WL0 (950nm)")
-        self.curve_950 = self.p_950.plot(pen=pg.mkPen('#FF4444', width=2)) # Red
-
-        self.p_850 = self.graphics_layout.addPlot(row=2, col=0, title="PPG WL1 (850nm)")
-        self.curve_850 = self.p_850.plot(pen=pg.mkPen('#E0E0E0', width=2)) # Off-White
+        self.p_950 = self.graphics_layout.addPlot(row=1, col=0, title="PPG WL1 (950nm)")
+        self.curve_950 = self.p_950.plot(pen=pg.mkPen("#066DCD", width=1.5)) # Blue
 
         self.p_810 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL2 (810nm)")
-        self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
+        self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=1.5)) #  Green
 
         self.p_670_770 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670/770nm)")
-        self.curve_670_770 = self.p_670_770.plot(pen=pg.mkPen('#00FF7F', width=2)) # Spring Green
+        self.curve_670_770 = self.p_670_770.plot(pen=pg.mkPen("#E2120B", width=1.5)) # Red
 
         # Link X-Axes: Zooming ECG zooms everything else
         # self.p_950.setXLink(self.p_ecg)
@@ -75,7 +100,6 @@ class DebugWindow(QMainWindow):
 
         self.p_ecg.enableAutoRange(axis='y')
         self.p_950.enableAutoRange(axis='y')
-        self.p_850.enableAutoRange(axis='y')
         self.p_810.enableAutoRange(axis='y')
         self.p_670_770.enableAutoRange(axis='y')
 
@@ -83,44 +107,51 @@ class DebugWindow(QMainWindow):
     def update_data_slot(self, packet):
         """
         Slot function, reads and updates UI
-        Expected packet on 'seambp/uah/debug_ecg: [array]
-        Expected packet on 'seambp/uah/debug_ppg: { "950nm" : <VAL>, "850nm" : <VAL>, "810nm" : <VAL>, "670/770nm" : <VAL>}
+        Expected packet on 'seambp/uah/debug_ecg: {"ECG timestamp (ms): <VAL>", "ECG": <VAL>}
+        Expected packet on 'seambp/uah/debug_ppg: { "PPG timestamp (ms): <VAL>", 950nm" : <VAL>, "810nm" : <VAL>, "670/770nm" : <VAL>}
         """
-
+        self.ptr += 1 # update sample count every time
         if "ECG" in packet:
-            for s in packet["ECG"]:
-                # Roll ECG buffer
-                self.buffer_ecg[:-1] = self.buffer_ecg[1:]
+            
+            
+            # Roll ECG buffer
+            self.buffer_ecg[:-1] = self.buffer_ecg[1:]
 
-                # Insert new val
-                self.buffer_ecg[-1] = s
+            # Insert new val
+            self.buffer_ecg[-1] = packet.get('ECG', 0)
+            self.csv_buf_ecg.append(self.buffer_ecg[-1])
+            self.timestamp_ecg.append(packet.get('ECG timestamp (ms)', 0))
 
-                # Update plot
-                self.curve_ecg.setData(self.buffer_ecg)
+
+            # Update plot
+            self.curve_ecg.setData(self.buffer_ecg)
 
         else:
 
             # Roll PPG buffers
             self.buffer_950[:-1] = self.buffer_950[1:]
-            self.buffer_850[:-1]  = self.buffer_850[1:]
             self.buffer_810[:-1] = self.buffer_810[1:]
             self.buffer_670_770[:-1] = self.buffer_670_770[1:]
 
             # Insert new val
             # Using .get() ensures we don't crash if a key is missing (defaults to last known or 0)
             self.buffer_950[-1] = packet.get('950nm', 0)
-            self.buffer_850[-1]  = packet.get('850nm', 0)
             self.buffer_810[-1] = packet.get('810nm', 0)
             self.buffer_670_770[-1] = packet.get('670/770nm', 0)
+            self.csv_buf_950.append(self.buffer_950[-1])
+            self.csv_buf_810.append(self.buffer_810[-1])
+            self.csv_buf_670_770.append(self.buffer_670_770[-1])
+            self.timestamp_ppg.append(packet.get('PPG timestamp (ms)', 0))
+
+
 
             # 3. Update Curves
             # We assume your thread emits fast, so we update the plot every time.
             # If CPU usage is too high, we can throttle this.
-            self.ptr += 1
+            
             
             
             self.curve_950.setData(self.buffer_950)
-            self.curve_850.setData(self.buffer_850)
             self.curve_810.setData(self.buffer_810)
             self.curve_670_770.setData(self.buffer_670_770)
         
@@ -160,36 +191,22 @@ class MqttThread(QThread): # QThread derived class
 
     def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic
-        
-
         if message.topic == "seambp/uah/debug_ecg":
-            ecg_dict = {"ECG" : []}
-            # We received on debug ECG topic, so handle this case
-            msg_size = len(message.payload) # payload size in bytes
-            while msg_size > 0:
-                # Read in 4 byte chunks
-                curr_samp = int.from_bytes(message.payload[:4], byteorder="little", signed=True)
-                ecg_dict["ECG"].append(curr_samp)
-                message.payload = message.payload[4:]
-                msg_size -= 4
-            
-            ecg_temp_dict = ecg_dict.copy()
-            self.data_signal.emit(ecg_temp_dict) # emit the copied payload array (so we can erase the original)
-            ecg_dict.clear()
+            incoming_ecg = message.payload.decode('utf-8') # Decode as string first
+            data_ecg_dict = json.loads(incoming_ecg)  # Convert to python dict
+            self.data_signal.emit(data_ecg_dict) # emit the copied payload array (so we can erase the original)
         else:
             # Else, received on PPG debug topic
             try:
-                incoming_data = message.payload.decode('utf-8') # Decode as string first
-                data_dict = json.loads(incoming_data)  # Convert to python dict
-                self.data_signal.emit(data_dict) # EMIT dictionary to be received by UI SLOT
+                incoming_ppg = message.payload.decode('utf-8') # Decode as string first
+                data_ppg_dict = json.loads(incoming_ppg)  # Convert to python dict
+                self.data_signal.emit(data_ppg_dict) # EMIT dictionary to be received by UI SLOT
             except json.JSONDecodeError:
                 print(f"Received non-JSON message from '{message.topic}'")
 
 
 
-# --- Example Integration ---
 if __name__ == "__main__":
-    # 1. Standard PyQt Setup
     app = QApplication(sys.argv)
     window = DebugWindow()
     window.show()

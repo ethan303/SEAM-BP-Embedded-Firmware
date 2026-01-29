@@ -63,6 +63,7 @@ struct ecg_feature_packet {
     
     bool pt_samp_ready = false;
     int32_t pt_sample;
+    uint32_t nsamp_pt = 0;
 
     
 
@@ -96,7 +97,7 @@ private:
 // ---------- Sampling / timing ----------
 
     volatile uint32_t nsamp = 0;
-    uint32_t nsamp_pt = 0;
+
     const uint16_t fs = FS; // Sampling frequency in Hz
     const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
     const uint16_t numCoefficients_BPF = 76; // Number of FIR filter coefficients

@@ -14,7 +14,7 @@
 
 const char* ntpServer = "pool.ntp.org";
 
-void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
+
 uint8_t msg[SERIAL_LENGTH];
 
 TaskHandle_t procTask_h;
@@ -30,6 +30,7 @@ QueueHandle_t ecgQueue_h;
 SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
+JsonDocument ecg_debug_json;
 
 esp_pm_config_esp32s3_t pm_config = {
     .max_freq_mhz = 80,
@@ -78,6 +79,8 @@ Adafruit_MAX17048 battery_monitor;
 char debug_mode;
 char ppg_config;
 
+void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
+
 void gpio_init();
 
 // Connections
@@ -114,7 +117,7 @@ void task_debug(void*);         // Runs MQTT connection, acquisition and filteri
 
 void setup() {
 	
-	Serial.begin(115200);
+	Serial.begin(460800);
 	delay(1000);
     
     mqtt_client.setServer(broker_id, broker_port);
@@ -397,31 +400,33 @@ void task_debug(void* param){
         if(mqtt_connected){
             mqtt_client.loop();
         }
+        
+        // Handle ECG
         while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
             myECG.update(ecg_sample);
+            JsonArray data_arr = ecg_debug_json.createNestedArray("ECG");
             // We do the below code to buffer available samples into a temp_buf for sending to mqtt
             if(myECG.pt_samp_ready){
                 myECG.pt_samp_ready = false;
-                temp_ecg_buf[k] = myECG.pt_sample;
-                k = ((k + 1) % 50);
-                
+                //Serial.printf("ECG Timestamp: %d\n",(float)myECG.nsamp_pt*(1/100));
+                ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_pt*(float)(1/200.0f)*1000.0f;
+                ecg_debug_json["ECG"] = myECG.pt_sample;
+                String ecg_data;
+                serializeJson(ecg_debug_json, ecg_data);
+                mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+                myECG.ecg_debug_ready = true;
             }
-            myECG.ecg_debug_ready = true; // If we enter this loop we have samples to send!
-        }
-        myPPG.update();
-        if(myECG.ecg_debug_ready && mqtt_connected){
-            // Isolated ECG sending
-            myECG.ecg_debug_ready = false;
+        }   
 
-            mqtt_client.publish("seambp/uah/debug_ecg", (uint8_t*)temp_ecg_buf, k*4);
-            k = 0; // Reset k iterator for next loop
-        }
+        // Handle PPG
+        myPPG.update();
         if(myPPG.ppg_debug_ready && mqtt_connected){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
             myPPG.ppg_debug_ready = false; // Trigger false
+            //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
+            ppg_debug_json["PPG timestamp (ms)"] = (float)myPPG.nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = myPPG.wavelengths[0].lpfOutput[0];
-            ppg_debug_json["850nm"] = myPPG.wavelengths[1].lpfOutput[0];
             ppg_debug_json["810nm"] = myPPG.wavelengths[2].lpfOutput[0];
             ppg_debug_json["670/770nm"] = myPPG.wavelengths[3].lpfOutput[0];
             String d_data;

@@ -84,10 +84,11 @@ public:
     };
 
     bool meas1_ready = false;
-    bool meas2_ready = false;
     bool meas3_ready = false;
     bool meas4_ready = false;
     bool ppg_debug_ready = false;
+    uint32_t nsamp_ppg = 0;
+
 
 private:
 
