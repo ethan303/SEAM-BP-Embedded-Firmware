@@ -121,7 +121,6 @@ void setup() {
 	delay(1000);
     
     mqtt_client.setServer(broker_id, broker_port);
-    gettimeofday(&(Manager.time), NULL);
     wifi_init();
     ble_init();
     gpio_init();
@@ -177,9 +176,7 @@ void setup() {
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
 
-        Manager.schedule_event(DATA_TRANSMIT, 6000, false);
-        Manager.schedule_event(RECONNECTION, 5000, false);
-        Manager.schedule_event(HOUSEKEEPING, 50000, true);
+        Manager.schedule_event(HOUSEKEEPING, 2000, true);
     #endif
 	
   
@@ -191,7 +188,8 @@ void task_manager(void* param){
     uint32_t TICKLESS_THRESHOLD_MS = 2000; // Threshold for when kernel puts device in light sleep
     event requested_event;
     for(;;){
-        //Serial.printf("TASK MANAGER: Event wake up, Handling scheduled events...\n");
+        Serial.printf("TASK MANAGER: Event wake up, Handling scheduled events...\n");
+        digitalWrite(LED_BUILTIN, HIGH);
         Manager.handle_scheduled_events(); // Spins up respective RTOS tasks to execute events
 
         // Before going back to sleep, need to make sure all tasks that involve hardware are done executing
@@ -206,18 +204,27 @@ void task_manager(void* param){
         while(xQueueReceive(eventReq_h, &requested_event, 10)){ // Schedule any events that were requested by tasks after everything is done
             Manager.schedule_event(requested_event.type, requested_event.period_ms, requested_event.periodic);
         }
-        //Serial.printf("TASK MANAGER: All tasks managed by task manager complete, checking time for next event...\n");
+        Serial.printf("TASK MANAGER: All tasks managed by task manager complete, checking time for next event...\n");
         
         time_next_event = Manager.get_time_until_next_event();
         if(time_next_event >= TICKLESS_THRESHOLD_MS){ // We have enough time before the next event to go to sleep
-            // Power down sensor (ADS1219)
-            //Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
+            Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
+            digitalWrite(LED_BUILTIN, LOW);
+            #if SLEEP
+                esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
+                esp_light_sleep_start();
+            #endif
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else if(time_next_event <= TICKLESS_THRESHOLD_MS && time_next_event > 0){
-            //Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
+            Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
+            digitalWrite(LED_BUILTIN, LOW);
+            #if SLEEP
+                esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
+                esp_light_sleep_start();
+            #endif
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else { 
-            //Serial.printf("TASK MANAGER: Tasks overdue! Relooping task manager!\n");  
+            Serial.printf("TASK MANAGER: Tasks overdue! Relooping task manager!\n");  
         } // Else, probably 0 or negative, which means we're behind and need to instantly loop and handle events
     }
 }
@@ -511,9 +518,14 @@ void gpio_init(){
     // Interrupt pin here
 
     // ADS1219
+    
     pinMode(PIN_RDY, INPUT_PULLUP); // (13) Ready pin (attached to interrupt for acquisition)
 
     // AD8232
+    #if SLEEP
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_LOP, 0); // Trigger on LOW
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_LON, 0); // Trigger on LOW
+    #endif
     pinMode(PIN_LOP, INPUT); // Lead off pins
     pinMode(PIN_LON, INPUT);
 
