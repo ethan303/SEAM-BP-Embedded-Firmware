@@ -9,7 +9,7 @@ import csv
 from datetime import datetime
 
 # --- Configuration ---
-WINDOW_SIZE = 600     # Number of samples to keep on screen
+WINDOW_SIZE = 300     # Number of samples to keep on screen
 DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
 
 class DebugWindow(QMainWindow):
@@ -165,7 +165,7 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "192.168.1.159"
+        self.broker = "10.86.24.213"
         self.port = 1883
         self.topic_ppg = "seambp/uah/debug_ppg"
         self.topic_ecg = "seambp/uah/debug_ecg"

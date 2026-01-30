@@ -31,6 +31,13 @@ struct ecg_feature_packet {
   uint64_t rp_time;
 };
 
+struct ble_packet {
+    float hrv;
+    int32_t hr;
+};
+
+struct ble_packet ble_feature_packet;
+
 
     ECG(); // constructor with DRDY pin
     

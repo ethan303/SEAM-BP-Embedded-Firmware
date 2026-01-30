@@ -120,22 +120,10 @@ void PPG::update() {
                 if(meas1_ready && meas3_ready && meas4_ready){
                     // All samples ready, assemble csv row
                     nsamp_ppg++; // Increment for all wavelengths (100Hz)
-                    #if EXPERIMENTAL == 1
-                        Serial.printf("%d,%d,%d,%d\n", wavelengths[0].lpfOutput[0],
-                                                       wavelengths[1].lpfOutput[0], 
-                                                       wavelengths[2].lpfOutput[0], 
-                                                       wavelengths[3].lpfOutput[0]);
-                    #endif
                     meas1_ready = false;
                     meas3_ready = false;
                     meas4_ready = false;
                     ppg_debug_ready = true; // Trigger to main.cpp processing task that ppg samples ready
-                }
-                if(debug_mode == 'p'){
-                        // sendSerial((int32_t)wavelengths[0].lpfOutput[0],
-                        //            (int32_t)wavelengths[1].lpfOutput[0], 
-                        //            (int32_t)wavelengths[2].lpfOutput[0],
-                        //            (int32_t)wavelengths[3].lpfOutput[0]);
                 }
             #endif 
         }  

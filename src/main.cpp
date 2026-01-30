@@ -14,7 +14,6 @@
 
 const char* ntpServer = "pool.ntp.org";
 
-
 uint8_t msg[SERIAL_LENGTH];
 
 TaskHandle_t procTask_h;
@@ -122,7 +121,7 @@ void task_debug(void*);         // Runs MQTT connection, acquisition and filteri
 
 
 
-void setup() {
+void setup(){
 	
 	Serial.begin(460800);
 	delay(1000);
@@ -170,6 +169,21 @@ void setup() {
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
+        WiFi.begin(ssid, password);
+        Serial.print("SETUP: Connecting to WiFi.");
+        while (WiFi.status() != WL_CONNECTED) {
+            delay(500);
+            Serial.print(".");
+        }
+        Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        mqtt_client.connect("SEAM-BP-DebugClient");
+        delay(2000);
+        if(mqtt_client.connected()){
+            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+        } else {
+            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+        }
+        Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
     #else
@@ -185,7 +199,7 @@ void setup() {
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
 
-        Manager.schedule_event(HOUSEKEEPING, 5000, true);
+        Manager.schedule_event(HOUSEKEEPING, 50000, true);
     #endif
 	
   
@@ -251,7 +265,7 @@ void task_process(void* param){
         xEventGroupSetBits(sysEvent_h, PROCESSING_BIT); // Let task_manager know we're running and to wait on us
         xTaskNotifyGive(bleTask_h);
         ecg_wakeup(); // Powers on ECG
-        //Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
+        Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
             //myPPG.update();
 
@@ -292,10 +306,11 @@ void task_ble(void* param){
             if(ble_connected){
                 // poll queue
                 if(xQueueReceive(bleQueue_h, &ble_feature_packet, 0)){ // Process incoming struct
-                    HrvChar->setValue((uint8_t)ble_feature_packet.hrv);
-                    HrChar->setValue((uint8_t)ble_feature_packet.hr);
-                    HrvChar->notify(); // Send notification on both
+                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", ble_feature_packet.hr, ble_feature_packet.hrv);
+                    HrChar->setValue((uint8_t*)&ble_feature_packet.hr, sizeof(ble_feature_packet.hr));
                     HrChar->notify();
+                    HrvChar->setValue((uint8_t*)&ble_feature_packet.hrv, sizeof(ble_feature_packet.hrv));
+                    HrvChar->notify();
                 }
             }
             xProcBit = xEventGroupGetBits(sysEvent_h);
@@ -355,7 +370,7 @@ void task_housekeeping(void* param){
         if(battery_monitor.isDeviceReady()){
             // If battery connected and ready, sample battery level
             battery_level = (battery_monitor.cellPercent() > 100) ? 100 : battery_monitor.cellPercent(); // rail at 100%
-            //Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
+            Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
             if(battery_level < 25.0f){
                 //Serial.printf("HOUSEKEEPING: Low battery! Please charge the SEAM-BP device\n");
                 alert_battery = true;
@@ -368,11 +383,12 @@ void task_housekeeping(void* param){
         }
         xSemaphoreGive(i2c_lock);
         vTaskDelay(pdMS_TO_TICKS(3000)); // Delay a bit (yield task) to allow connections to establish
-        while(!ble_connected && ble_retry_count < 5){
-            Serial.printf("HOUSEKEEPING: BLE connection not established, waiting a bit longer for bond...");
+        while(!ble_connected && ble_retry_count < 15){
+            Serial.printf("HOUSEKEEPING: BLE connection not established, waiting a bit longer for bond...\n");
             vTaskDelay(pdMS_TO_TICKS(1000));
             ble_retry_count++;
         }
+
         if(ble_connected){ // Just send no matter what for now, for low battery only add && alert_battery
             BattChar->setValue((uint8_t)battery_level);
             ble_notify_status = BattChar->notify();
@@ -396,6 +412,7 @@ void task_housekeeping(void* param){
             Serial.printf("HOUSEKEEPING: WiFi connected\n");
             time_sync(); // <- might need to restrict time on time_sync, might take too long in which case
                          // might wanna just reschedule for another time...
+            WiFi.disconnect(true); // Disconnect WiFi
         }
         ble_retry_count = 0;
         wifi_retry_count = 0;
@@ -437,7 +454,6 @@ void task_debug(void* param){
     // Task that is only awoken to assemble JSON and send over MQTT
     uint64_t start_time;
     int32_t ecg_sample;
-    int32_t temp_ecg_buf[50];
     uint16_t k = 0;
     for(;;){
         start_time = millis();
@@ -449,23 +465,21 @@ void task_debug(void* param){
         // Handle ECG
         while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
             myECG.update(ecg_sample);
-            JsonArray data_arr = ecg_debug_json.createNestedArray("ECG");
-            // We do the below code to buffer available samples into a temp_buf for sending to mqtt
             if(myECG.pt_samp_ready){
                 myECG.pt_samp_ready = false;
+                JsonArray data_arr = ecg_debug_json.createNestedArray("ECG");
                 //Serial.printf("ECG Timestamp: %d\n",(float)myECG.nsamp_pt*(1/100));
                 ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_pt*(float)(1/200.0f)*1000.0f;
                 ecg_debug_json["ECG"] = myECG.pt_sample;
                 String ecg_data;
                 serializeJson(ecg_debug_json, ecg_data);
                 mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
-                myECG.ecg_debug_ready = true;
             }
         }   
 
         // Handle PPG
         myPPG.update();
-        if(myPPG.ppg_debug_ready && mqtt_connected){
+        if(myPPG.ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
             myPPG.ppg_debug_ready = false; // Trigger false
@@ -608,7 +622,7 @@ void ecg_wakeup(){
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Attach interrupt again
     myECG.ads1219.startSync(); // Wake up ADS1219 and start conversions
-    //Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
+    Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
 }
 
@@ -616,7 +630,7 @@ void ecg_sleep(){
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     myECG.ads1219.powerDown();
     //detachInterrupt(digitalPinToInterrupt(PIN_RDY)); // Detach RDY interrupt
-    //Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
+    Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
 }
 

@@ -1,4 +1,4 @@
-#define DEBUG 0
+#define DEBUG 1
 #define SLEEP 0
 
 // Common I2C bus pins (for both sensors)
@@ -15,11 +15,11 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "ATT9ZCz63e"
-#define password "t883ps9wxyub"
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
-#define broker_id "192.168.1.159"
+#define broker_id "10.86.24.213"
 #define broker_port 1883
 
 // Event group bits for event tasks

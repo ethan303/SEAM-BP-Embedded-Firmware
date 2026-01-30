@@ -5,6 +5,7 @@
 extern NimBLECharacteristic* HrChar;
 extern NimBLECharacteristic* HrvChar;
 extern bool ble_connected;
+extern QueueHandle_t bleQueue_h;
 
 ECG::ECG() {
     // Initialize Pan-Tompkins buffers
@@ -533,8 +534,6 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
 
     Serial.printf("ECG Feature Dump\n");
     Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
-    // digitalWrite(LED_BUILTIN, !led_state_ecg);
-    // led_state_ecg = !led_state_ecg;
     Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
     Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
     Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
@@ -547,11 +546,8 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
     ECG_feature_packet.rp_time = ECG_Features.r_peak_time;
 
     if(ble_connected){
-        Serial.printf("Sending features over BLE...\n");
-        HrChar->setValue((uint8_t*)&ECG_feature_packet.heart_rate, sizeof(ECG_feature_packet.heart_rate));
-        HrChar->notify();
-        HrvChar->setValue((uint8_t*)&ECG_feature_packet.hrv, sizeof(ECG_feature_packet.hrv));
-        HrvChar->notify();
+        Serial.printf("PROCESSING: Sending features to BLE task...\n");
+        xQueueSend(bleQueue_h, &ble_feature_packet, 0);
     }
     
     feature_ready = true;

@@ -1,7 +1,7 @@
 # File to hold running code on the Raspberry Pi gateway
 import paho.mqtt.client as mqtt
 
-BROKER = "192.168.1.159"
+BROKER = "10.86.24.213"
 PORT = 1883
 
 def write_to_csv(data):
