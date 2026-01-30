@@ -13,8 +13,6 @@
 
 enum eventType{
     DATA_TRANSMIT,  // PERIODIC (5-10 minutes): Handles sending buffered data, syncing with timeserver
-    RECONNECTION,   // DYNAMIC: Only scheduled when a connection is lostHandles all reconnection, checks status of all connections
-    BLE_ADVERTISE,  // PERIODIC: (For 1 minute every 30 minutes?? idk)
     HOUSEKEEPING    // PERIODIC: (10 minutes): Quick event that checks battery (sends alert if low), etc?
 };
 

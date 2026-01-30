@@ -4,7 +4,7 @@ uint64_t accurate_time_us;
 
 // External task handles from main.cpp
 extern TaskHandle_t procTask_h;
-extern TaskHandle_t connTask_h;
+extern TaskHandle_t transmitTask_h;
 extern TaskHandle_t ecgcAcqTask_h;
 extern TaskHandle_t housekeepTask_h;
 extern EventGroupHandle_t sysEvent_h;
@@ -14,8 +14,6 @@ extern QueueHandle_t connWork_h;
 
 const event_entry_t eventTable[] = {
     {DATA_TRANSMIT,    &EventManager::data_transmit, "[Event] Data transmission"},
-    {RECONNECTION,    &EventManager::reconnection, "[Event] Reconnection"},
-    {BLE_ADVERTISE,    &EventManager::ble_advertise, "[Event] BLE reconnect"},
     {HOUSEKEEPING,    &EventManager::housekeeping, "[Event] Housekeeping"}
 }; // For ease of looking up event type
 
@@ -56,7 +54,7 @@ void EventManager::schedule_event(eventType type, uint32_t delay_ms, bool period
     new_event.periodic = periodic;
     new_event.period_ms = delay_ms; // Set periodic value
     if(new_event.periodic){
-        //Serial.printf("Scheduled periodic event: %s in %d ms\n", new_event.description, new_event.period_ms);
+        Serial.printf("Scheduled periodic event: %s in %d ms\n", new_event.description, new_event.period_ms);
     } else {
         //Serial.printf("Scheduled non-periodic event: %s in %d ms\n", new_event.description, new_event.period_ms);
     }
@@ -69,7 +67,7 @@ int64_t EventManager::get_time_until_next_event(){
     // Go through event queue and calculate time for next event
     // We'll always have events to execute due to periodic events, so this should never cause problems.
     if(eventQueue.empty()){ 
-        //Serial.printf("No events to be executed, going back to sleep...\n");
+        Serial.printf("No events to be executed, going back to sleep...\n");
         return 20000; 
     } // Default sleep 20s if we don't have any events
     
@@ -89,30 +87,18 @@ int64_t EventManager::get_time_until_next_event(){
     } else {
         time_left = 0; // Else, already passed or need to do it RIGHT NOW
     }
-    //Serial.printf("TASK MANAGER: Scheduled time for next event: %lld\n", (time_left));
+    Serial.printf("TASK MANAGER: Scheduled time for next event: %lld\n", (time_left));
     return time_left;
 }
 
-
-
-
-// For DATA_TRANSMIT and RECONNECTION, use a queue, much cleaner since using the same task
 void EventManager::data_transmit(){ // -> Callback
-    uint8_t val1 = 0;
     xEventGroupSetBits(sysEvent_h, DATA_TRANSMIT_BIT); // Set bit to 1 to signal to task manager that it's running
-    xQueueSend(connWork_h, &val1, 0);
+    xTaskNotifyGive(transmitTask_h);
 }
 
-void EventManager::reconnection(){ // -> Callback
-    uint8_t val2 = 1;
-    xEventGroupSetBits(sysEvent_h, RECONNECTION_BIT);
-    xQueueSend(connWork_h, &val2, 0);
-}
-
-void EventManager::ble_advertise(){ // -> Callback 
-}
 
 void EventManager::housekeeping(){ // -> Callback
+    Serial.printf("TASK MANAGER: Waking up housekeeping task...\n");
     xEventGroupSetBits(sysEvent_h, HOUSEKEEPING_BIT);
     xTaskNotifyGive(housekeepTask_h);
 }

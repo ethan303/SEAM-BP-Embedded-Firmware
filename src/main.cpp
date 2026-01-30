@@ -18,15 +18,16 @@ const char* ntpServer = "pool.ntp.org";
 uint8_t msg[SERIAL_LENGTH];
 
 TaskHandle_t procTask_h;
-TaskHandle_t connTask_h;
+TaskHandle_t transmitTask_h;
 TaskHandle_t debugTask_h;
 TaskHandle_t ecgAcqTask_h;
 TaskHandle_t managerTask_h;
 TaskHandle_t housekeepTask_h;
+TaskHandle_t bleTask_h;
 EventGroupHandle_t sysEvent_h;
 QueueHandle_t eventReq_h;
-QueueHandle_t connWork_h;
 QueueHandle_t ecgQueue_h;
+QueueHandle_t bleQueue_h;
 SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
@@ -61,6 +62,7 @@ NimBLEAdvertising* advertising = nullptr;
 NimBLEService* battery_service = nullptr;
 NimBLEService* health_service = nullptr;
 NimBLECharacteristic* BattChar = nullptr;
+uint16_t curr_conn_handle;
 
 ECG myECG;
 PPG myPPG;
@@ -74,7 +76,13 @@ struct event {
     uint32_t period_ms;
 };
 
+struct ble_packet {
+    float hrv;
+    int32_t hr;
+};
+
 Adafruit_MAX17048 battery_monitor;
+struct ble_packet ble_feature_packet;
 
 char debug_mode;
 char ppg_config;
@@ -84,7 +92,6 @@ void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
 void gpio_init();
 
 // Connections
-void wifi_init();
 void ble_init();
 void conn_maintain();
 void time_sync();
@@ -102,14 +109,14 @@ void IRAM_ATTR ecgWakeISR();
 void task_manager(void*);       // Manages wakeups for events
 // -> Event tasks
 void task_process(void*);
-void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
 void task_data_transmit(void*);
 void task_housekeeping(void*);  // Polls battery
-void task_ble_advertise(void*);
+void task_ble(void*);
 
 // -> High priority acquisition tasks
 void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
 
+// -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
 /*------- --------- -------*/ 
 
@@ -121,11 +128,12 @@ void setup() {
 	delay(1000);
     
     mqtt_client.setServer(broker_id, broker_port);
-    wifi_init();
     ble_init();
     gpio_init();
-    time_sync();
+    configTime((-5*3600), 0, ntpServer);
     gettimeofday(&(Manager.time), NULL);
+
+    // NEED A BLE SETUP MODE
 
 
     #if SLEEP
@@ -153,7 +161,7 @@ void setup() {
 
     // No matter if it's a debug run , we need ECG acq interrupt & HP task
     // Before attaching interrupt, clear sensor state
-    connWork_h = xQueueCreate(5, sizeof(uint8_t));
+    bleQueue_h = xQueueCreate(20, sizeof(ble_packet));
     eventReq_h = xQueueCreate(20, sizeof(event));
     ecgQueue_h = xQueueCreate(30, sizeof(int32_t));
     i2c_lock = xSemaphoreCreateMutex();
@@ -168,15 +176,16 @@ void setup() {
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
         sysEvent_h = xEventGroupCreate();
-        xTaskCreatePinnedToCore(task_connections, "ConnectionsTask", 4096, NULL, 15, &connTask_h, 1); // Pin to core 1
+        xTaskCreatePinnedToCore(task_data_transmit, "DataTransmitTask", 4096, NULL, 15, &transmitTask_h, 1); // Pin to core 1
+        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 18, &procTask_h);
-        xTaskCreate(task_housekeeping, "HousekeepingTask", 4096, NULL, 7, &housekeepTask_h);
+        xTaskCreate(task_housekeeping, "HousekeepingTask", 10240, NULL, 7, &housekeepTask_h);
         xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 6, &managerTask_h); // Init manager last
 
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
 
-        Manager.schedule_event(HOUSEKEEPING, 2000, true);
+        Manager.schedule_event(HOUSEKEEPING, 5000, true);
     #endif
 	
   
@@ -240,6 +249,7 @@ void task_process(void* param){
         if(digitalRead(PIN_LOP) || digitalRead(PIN_LON)){ continue; }// Kill this iteration if either are high (not touching)
         digitalWrite(LED_BUILTIN, HIGH);
         xEventGroupSetBits(sysEvent_h, PROCESSING_BIT); // Let task_manager know we're running and to wait on us
+        xTaskNotifyGive(bleTask_h);
         ecg_wakeup(); // Powers on ECG
         //Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
@@ -262,7 +272,7 @@ void task_process(void* param){
                 }
             }
         }
-        // Here, notify that we're done
+        // Here, notify task manager that we're done (Event bit clear) 
         ecg_sleep();
         xQueueReset(ecgQueue_h); // Flush ECG queue
         digitalWrite(LED_BUILTIN, LOW);
@@ -271,56 +281,58 @@ void task_process(void* param){
     }
 }
 
-void task_connections(void* param){
+void task_ble(void* param){
+    EventBits_t xProcBit;
+    for(;;){
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing task
+        Serial.printf("BLE TASK: Task awake, advertising and bonding with device...\n");
+        advertising->start(); // Start advertising
+        xProcBit = xEventGroupGetBits(sysEvent_h);
+        while(xProcBit&PROCESSING_BIT != 0){
+            if(ble_connected){
+                // poll queue
+                if(xQueueReceive(bleQueue_h, &ble_feature_packet, 0)){ // Process incoming struct
+                    HrvChar->setValue((uint8_t)ble_feature_packet.hrv);
+                    HrChar->setValue((uint8_t)ble_feature_packet.hr);
+                    HrvChar->notify(); // Send notification on both
+                    HrChar->notify();
+                }
+            }
+            xProcBit = xEventGroupGetBits(sysEvent_h);
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        // Stop advertising, close connection when processing task is done
+        if(ble_connected) {
+            Serial.printf("BLE TASK: Processing task complete, closing connection...\n");
+            ble_server->disconnect(curr_conn_handle);
+            ble_connected = false;
+        }
+    }
+}
+
+void task_data_transmit(void* param){
     uint8_t TICK = 100; // 100ms
     bool running = false;
     uint32_t ulNotifyValue;
-    uint32_t reconn_timeout = 12000; // Kill the reconnection if it lasts more than 12 seconds
     event req_event;
-    uint8_t connWork_val;
     for(;;){
-        if(xQueueReceive(connWork_h, &connWork_val, portMAX_DELAY)){ // Block here
-            Serial.printf("CONNECTIONS: Task manager sent jobs in connWork queue, with value: %d\n", connWork_val);
-            if(connWork_val == 0){
-                Serial.printf("CONNECTIONS: Attempting data transmission...\n");
-                // Can't stay connected to MQTT during light sleep, so try connection here
-                mqtt_client.connect("SEAM-BP Device");
-                delay(2000);
-                if(!mqtt_client.connected()){
-                    Serial.printf("CONNECTIONS: MQTT Broker connection failed... rescheduling transmission\n");
-                    req_event.type = DATA_TRANSMIT;
-                    req_event.periodic = false;
-                    req_event.period_ms = 25000;
-                    xQueueSend(eventReq_h, &req_event, 0);
-                } else {
-                    Serial.printf("CONNECTIONS: Transmitting data...\n");
-                    mqtt_client.disconnect(); // Force disconnect
-                }
-                xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT);
-            } else if(connWork_val == 1){
-                // Inner loop start: conn_maintain requires multiple iterations of this loop, so this
-                // will run multiple times, around 70 times max (7s)
-                // We'll give it one attempt to reconnect, set a flag to signal working or when it's done
-                Serial.printf("CONNECTIONS: Reconnecting...\n");
-                uint64_t start_time = millis();
-                running = true;
-                while(running){
-                    conn_maintain(); // Maintain connection to WiFi, try and reconnect if disconnected
-                    if(wifi_connected){
-                        break;
-                    }
-                    running = (millis() - start_time) < reconn_timeout; // Kill running if taking too long
-                    vTaskDelay(pdMS_TO_TICKS(30)); // Yield to other tasks while this loop is running
-                }
-                if(!wifi_connected){
-                    req_event.type = RECONNECTION;
-                    req_event.periodic = false;
-                    req_event.period_ms = 15000;
-                    xQueueSend(eventReq_h, &req_event, 0);
-                }
-                xEventGroupClearBits(sysEvent_h, RECONNECTION_BIT);
-            }
-        }  
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        Serial.printf("DATA TRANSMIT: Attempting data transmission...\n");
+        // Can't stay connected to MQTT during light sleep, so try connection here
+        mqtt_client.connect("SEAM-BP Device");
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        if(!mqtt_client.connected()){
+            Serial.printf("DATA TRANSMIT: MQTT Broker connection failed... rescheduling transmission\n");
+            req_event.type = DATA_TRANSMIT;
+            req_event.periodic = false;
+            req_event.period_ms = 5000;
+            xQueueSend(eventReq_h, &req_event, 0);
+        } else {
+            Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            mqtt_client.disconnect(); // Force disconnect
+        }
+        xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
     }
 }
 
@@ -328,8 +340,16 @@ void task_housekeeping(void* param){
     float battery_level;
     bool ble_notify_status;
     bool alert_battery;
+    bool alerted_ble = false;
+    static uint8_t ble_retry_count = 0;
+    static uint8_t wifi_retry_count = 0;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // BLOCK - wait for task manager notification
+        digitalWrite(LED_BUILTIN, HIGH);
+        Serial.printf("HOUSEKEEPING: ALIVE!\n");
+        // Awake, go ahead and start BLE bond & WiFi connection for time-sync
+        WiFi.begin(ssid, password);
+        advertising->start(); // Start advertising
 
         xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
         if(battery_monitor.isDeviceReady()){
@@ -347,18 +367,39 @@ void task_housekeeping(void* param){
             //Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
         }
         xSemaphoreGive(i2c_lock);
-
-        if(ble_connected){ // Add alert_battery here later
+        vTaskDelay(pdMS_TO_TICKS(3000)); // Delay a bit (yield task) to allow connections to establish
+        while(!ble_connected && ble_retry_count < 5){
+            Serial.printf("HOUSEKEEPING: BLE connection not established, waiting a bit longer for bond...");
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            ble_retry_count++;
+        }
+        if(ble_connected){ // Just send no matter what for now, for low battery only add && alert_battery
             BattChar->setValue((uint8_t)battery_level);
             ble_notify_status = BattChar->notify();
             if(!ble_notify_status){
-                //Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
+                Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
             } else {
-                //Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified \n");
+                Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified, disconnecting...\n");
+                ble_server->disconnect(curr_conn_handle);
             }
         } else {
-            //Serial.printf("HOUSEKEEPING: BATTERY ALERT FAIL -> BLE not connected\n");
+            Serial.printf("HOUSEKEEPING: BATTERY ALERT FAIL -> BLE not connected\n");
         }
+
+        while(WiFi.status() != WL_CONNECTED && wifi_retry_count < 5){
+            Serial.printf("HOUSEKEEPING: WiFi connection not established, retrying...\n");
+            WiFi.begin(ssid, password);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            wifi_retry_count++;
+        }
+        if(WiFi.status() == WL_CONNECTED){
+            Serial.printf("HOUSEKEEPING: WiFi connected\n");
+            time_sync(); // <- might need to restrict time on time_sync, might take too long in which case
+                         // might wanna just reschedule for another time...
+        }
+        ble_retry_count = 0;
+        wifi_retry_count = 0;
+        digitalWrite(LED_BUILTIN, LOW);
         xEventGroupClearBits(sysEvent_h, HOUSEKEEPING_BIT);
     }
 }
@@ -384,14 +425,11 @@ void IRAM_ATTR ecgRdyISR(){
 }
 
 void IRAM_ATTR ecgWakeISR(){
-
     if(!digitalRead(PIN_LOP) && !digitalRead(PIN_LON)){
-
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
         vTaskNotifyGiveFromISR(procTask_h, &xHigherPriorityTaskWoken);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken); // Called if acqTask is higher priority
     }
-    
 }
 
 
@@ -446,28 +484,7 @@ void task_debug(void* param){
 }
 
 
-void wifi_init(){
-    Serial.printf("SETUP: Connecting to WiFi...\n");
-    WiFi.begin(ssid, password);
-    delay(5000);
-    if(WiFi.status() != WL_CONNECTED){
-        Serial.printf("SETUP: WiFi failed connection, retrying in 10 seconds...\n");
-    } else {
-        Serial.printf("SETUP: WiFi connected!\n");
-        
-        #if DEBUG
-            mqtt_client.connect("SEAM-BP Device");
-            delay(2000);
-            while(!mqtt_client.connected()){
-                mqtt_client.connect("SEAM-BP Device");
-                delay(3000);
-                Serial.printf("SETUP: Failed to connect to MQTT broker, retrying...\n");
-            }
-            Serial.printf("SETUP: MQTT connected!\n");
-            mqtt_connected = true;
-        #endif
-    }
-}
+
 
 void ble_init(){
     Serial.printf("SETUP: Initializing BLE core...\n");
@@ -506,7 +523,7 @@ void ble_init(){
     advertising->setMinInterval(200);
     advertising->setMaxInterval(400);
     advertising->start();
-    Serial.printf("SETUP: BLE initialized, advertising started\n");
+    Serial.printf("SETUP: BLE initialized\n");
 }
 
 
@@ -571,8 +588,8 @@ void conn_maintain(){
 
 void time_sync(){
 	// Synchronize time
-	Serial.print("SETUP: Getting local time from server...");
-	configTime((-5*3600), 0, ntpServer);
+	Serial.print("HOUSEKEEPING: Getting local time from server...");
+	
 	struct tm time_info;
 	// 10 retries to get local time from server
 	for(int i=0; i<10; i++){
@@ -580,11 +597,11 @@ void time_sync(){
 			Serial.print("SETUP: Synced!\n");
 			return;
 		} else {
-			delay(200);
+			vTaskDelay(pdMS_TO_TICKS(200));
 			Serial.print(".");
 		}
 	}
-	Serial.printf("SETUP: ERROR -> Failed to sync time\n");
+	Serial.printf("HOUSEKEEPING: ERROR -> Failed to sync time\n");
 }
 
 void ecg_wakeup(){
