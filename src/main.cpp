@@ -65,6 +65,10 @@ uint16_t curr_conn_handle;
 
 ECG myECG;
 PPG myPPG;
+enum ble_packet_type{
+    BLE_ECG,
+    BLE_HK
+};
 EventManager Manager; // Scheduler class object for maintaining low power and RTOS tasks
 struct event {
     eventType type;
@@ -76,6 +80,7 @@ struct event {
 };
 
 struct ble_packet {
+    enum ble_packet_type packet_type;
     float hrv;
     int32_t hr;
     float battery_level;
@@ -199,7 +204,7 @@ void setup(){
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
 
-        Manager.schedule_event(HOUSEKEEPING, 50000, true);
+        Manager.schedule_event(HOUSEKEEPING, 20000, true);
     #endif
 	
   
@@ -297,44 +302,45 @@ void task_process(void* param){
 
 void task_ble(void* param){
     EventBits_t xEventBits;
-    struct ble_packet ble_ecg_packet;
-    struct ble_packet ble_housekeep_packet;
+    struct ble_packet incoming_ble_packet;
     bool ble_notify_status;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
         Serial.printf("BLE TASK: Task awake, advertising and bonding with device...\n");
         advertising->start(); // Start advertising
-        xEventBits = xEventGroupGetBits(sysEvent_h);
         while(1){
-            if(xEventBits&HOUSEKEEPING_BIT == 1 && ble_connected){ // House keeping is running
-                if(xQueueReceive(bleQueue_h, &ble_housekeep_packet, 0)){
+            xEventBits = xEventGroupGetBits(sysEvent_h);
+            bool housekeep = ((xEventBits&HOUSEKEEPING_BIT) != 0) ? true : false;
+            bool processing = ((xEventBits&PROCESSING_BIT) != 0) ? true : false;
+            if(!housekeep && !processing && (uxQueueMessagesWaiting(bleQueue_h) == 0)){ // If neither task are running, then we don't need BLE anymore running
+                // Also check that we didn't miss anything in the off-chance
+                Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
+                break;
+            }
+            if(xQueueReceive(bleQueue_h, &incoming_ble_packet, 500)){
+                if(incoming_ble_packet.packet_type == BLE_ECG){
+                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", incoming_ble_packet.hr, incoming_ble_packet.hrv);
+                    HrChar->setValue((uint8_t*)&incoming_ble_packet.hr, sizeof(incoming_ble_packet.hr));
+                    ble_notify_status = HrChar->notify();
+                    HrvChar->setValue((uint8_t*)&incoming_ble_packet.hrv, sizeof(incoming_ble_packet.hrv));
+                    ble_notify_status &= HrvChar->notify();
+                    if(!ble_notify_status){
+                        Serial.printf("BLE TASK: Unable to notify\n");
+                    } else {
+                        Serial.printf("BLE TASK: Notified ECG feature successfully\n");
+                    }
+                } else { // House keeping packet
                     Serial.printf("BLE TASK: Sending battery level to mobile app\n");
-                    BattChar->setValue((uint8_t*)&ble_housekeep_packet.battery_level);
+                    BattChar->setValue((uint8_t*)&incoming_ble_packet.battery_level, sizeof(incoming_ble_packet.battery_level));
                     ble_notify_status = BattChar->notify();
                     if(!ble_notify_status){
                         Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
                     } else {
                         Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified, disconnecting...\n");
-                        ble_server->disconnect(curr_conn_handle);
                     }
                 }
             }
-            if(xEventBits&PROCESSING_BIT == 1 && ble_connected){
-                // poll queue
-                if(xQueueReceive(bleQueue_h, &ble_ecg_packet, 0)){ // Process incoming struct
-                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", ble_ecg_packet.hr, ble_ecg_packet.hrv);
-                    HrChar->setValue((uint8_t*)&ble_ecg_packet.hr, sizeof(ble_ecg_packet.hr));
-                    HrChar->notify();
-                    HrvChar->setValue((uint8_t*)&ble_ecg_packet.hrv, sizeof(ble_ecg_packet.hrv));
-                    HrvChar->notify();
-                }
-            }
-            xEventBits = xEventGroupGetBits(sysEvent_h);
-            if(xEventBits&HOUSEKEEPING_BIT == 0 && xEventBits&PROCESSING_BIT == 0){
-                break; // nothing is running currently that BLE needs, so end
-            }
-            vTaskDelay(pdMS_TO_TICKS(50));
         }
         
         // Stop advertising, close connection when processing task is done
@@ -405,6 +411,7 @@ void task_housekeeping(void* param){
 
         if(ble_connected){ // Just send no matter what for now, for low battery only add && alert_battery
             ble_hk_packet.battery_level = battery_level;
+            ble_hk_packet.packet_type = BLE_HK;
             xQueueSend(bleQueue_h, &ble_hk_packet, 0); // Send to BLE task to transmit
         } else {
             Serial.printf("HOUSEKEEPING: BATTERY ALERT FAIL -> BLE not connected\n");
@@ -544,7 +551,7 @@ void ble_init(){
     advertising->enableScanResponse(true); // Disable since battery powered?
     advertising->setMinInterval(200);
     advertising->setMaxInterval(400);
-    advertising->start();
+    //advertising->start();
     Serial.printf("SETUP: BLE initialized\n");
 }
 

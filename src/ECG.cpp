@@ -189,7 +189,7 @@ void ECG::detectRPeak() {
                 Serial.printf("i2 = %.2f\n", threshold_i2);
                 Serial.printf("f1 = %.2f\n", threshold_f1);
                 Serial.printf("f2 = %.2f\n", threshold_f2);
-                 Serial.printf("Learning phase complete, beginning search...\n");
+                Serial.printf("Learning phase complete, beginning search...\n");
         
                 peak_state = SEARCH_PEAK;
             }

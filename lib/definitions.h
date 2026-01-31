@@ -1,4 +1,4 @@
-#define DEBUG 1
+#define DEBUG 0
 #define SLEEP 0
 
 // Common I2C bus pins (for both sensors)
@@ -15,8 +15,8 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "Student5"
-#define password "Go Chargers!"
+#define ssid "Casa de Willis"
+#define password ""
 
 // MQTT Credentials:
 #define broker_id "10.86.24.213"
@@ -35,7 +35,7 @@
 // ECG -------------------------------------------------------
 #define SERIAL_LENGTH 18
 #define HRV_WIN 20
-#define FS 400 // CHANGE HERE
+#define FS 1000 // CHANGE HERE
 #define TS 1/FS
 #define FS_PT 200
 #define TS_PT 5
@@ -44,7 +44,7 @@
 #define DERIVATIVE_HISTORY 5
 #define MWI_WINDOW_SIZE 30
 #define BPF_SIZE 76 // may change
-#define SQUARED_SIZE 74
+#define SQUARED_SIZE 76
 #define INITIAL_AVG FS_PT // Init to 60bpm to begin with
 #define RR_BUF_SIZE 8
 #define MIN_RR_SAMPLES 200/TS_PT // minimum amount of samples before searching again (200ms @ 267 Hz)
