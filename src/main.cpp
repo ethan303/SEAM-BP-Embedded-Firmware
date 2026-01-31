@@ -78,10 +78,10 @@ struct event {
 struct ble_packet {
     float hrv;
     int32_t hr;
+    float battery_level;
 };
 
 Adafruit_MAX17048 battery_monitor;
-struct ble_packet ble_feature_packet;
 
 char debug_mode;
 char ppg_config;
@@ -296,32 +296,55 @@ void task_process(void* param){
 }
 
 void task_ble(void* param){
-    EventBits_t xProcBit;
+    EventBits_t xEventBits;
+    struct ble_packet ble_ecg_packet;
+    struct ble_packet ble_housekeep_packet;
+    bool ble_notify_status;
     for(;;){
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing task
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
+        xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
         Serial.printf("BLE TASK: Task awake, advertising and bonding with device...\n");
         advertising->start(); // Start advertising
-        xProcBit = xEventGroupGetBits(sysEvent_h);
-        while(xProcBit&PROCESSING_BIT != 0){
-            if(ble_connected){
+        xEventBits = xEventGroupGetBits(sysEvent_h);
+        while(1){
+            if(xEventBits&HOUSEKEEPING_BIT == 1 && ble_connected){ // House keeping is running
+                if(xQueueReceive(bleQueue_h, &ble_housekeep_packet, 0)){
+                    Serial.printf("BLE TASK: Sending battery level to mobile app\n");
+                    BattChar->setValue((uint8_t*)&ble_housekeep_packet.battery_level);
+                    ble_notify_status = BattChar->notify();
+                    if(!ble_notify_status){
+                        Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
+                    } else {
+                        Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified, disconnecting...\n");
+                        ble_server->disconnect(curr_conn_handle);
+                    }
+                }
+            }
+            if(xEventBits&PROCESSING_BIT == 1 && ble_connected){
                 // poll queue
-                if(xQueueReceive(bleQueue_h, &ble_feature_packet, 0)){ // Process incoming struct
-                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", ble_feature_packet.hr, ble_feature_packet.hrv);
-                    HrChar->setValue((uint8_t*)&ble_feature_packet.hr, sizeof(ble_feature_packet.hr));
+                if(xQueueReceive(bleQueue_h, &ble_ecg_packet, 0)){ // Process incoming struct
+                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", ble_ecg_packet.hr, ble_ecg_packet.hrv);
+                    HrChar->setValue((uint8_t*)&ble_ecg_packet.hr, sizeof(ble_ecg_packet.hr));
                     HrChar->notify();
-                    HrvChar->setValue((uint8_t*)&ble_feature_packet.hrv, sizeof(ble_feature_packet.hrv));
+                    HrvChar->setValue((uint8_t*)&ble_ecg_packet.hrv, sizeof(ble_ecg_packet.hrv));
                     HrvChar->notify();
                 }
             }
-            xProcBit = xEventGroupGetBits(sysEvent_h);
+            xEventBits = xEventGroupGetBits(sysEvent_h);
+            if(xEventBits&HOUSEKEEPING_BIT == 0 && xEventBits&PROCESSING_BIT == 0){
+                break; // nothing is running currently that BLE needs, so end
+            }
             vTaskDelay(pdMS_TO_TICKS(50));
         }
+        
         // Stop advertising, close connection when processing task is done
         if(ble_connected) {
             Serial.printf("BLE TASK: Processing task complete, closing connection...\n");
             ble_server->disconnect(curr_conn_handle);
             ble_connected = false;
         }
+        advertising->stop();
+        xEventGroupClearBits(sysEvent_h, BLE_BIT);
     }
 }
 
@@ -353,36 +376,27 @@ void task_data_transmit(void* param){
 
 void task_housekeeping(void* param){
     float battery_level;
-    bool ble_notify_status;
     bool alert_battery;
     bool alerted_ble = false;
     static uint8_t ble_retry_count = 0;
     static uint8_t wifi_retry_count = 0;
+    struct ble_packet ble_hk_packet;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // BLOCK - wait for task manager notification
         digitalWrite(LED_BUILTIN, HIGH);
-        Serial.printf("HOUSEKEEPING: ALIVE!\n");
-        // Awake, go ahead and start BLE bond & WiFi connection for time-sync
-        WiFi.begin(ssid, password);
-        advertising->start(); // Start advertising
-
+        xTaskNotifyGive(bleTask_h); // Wake BLE task to start bond and receive data to transmit to mobile app
+        
         xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
         if(battery_monitor.isDeviceReady()){
             // If battery connected and ready, sample battery level
             battery_level = (battery_monitor.cellPercent() > 100) ? 100 : battery_monitor.cellPercent(); // rail at 100%
             Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
-            if(battery_level < 25.0f){
-                //Serial.printf("HOUSEKEEPING: Low battery! Please charge the SEAM-BP device\n");
-                alert_battery = true;
-            } else {
-                alert_battery = false;
-            }
-            
+            alert_battery = (battery_level < 20) ? true : false;
         } else {
-            //Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
+            Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
         }
         xSemaphoreGive(i2c_lock);
-        vTaskDelay(pdMS_TO_TICKS(3000)); // Delay a bit (yield task) to allow connections to establish
+
         while(!ble_connected && ble_retry_count < 15){
             Serial.printf("HOUSEKEEPING: BLE connection not established, waiting a bit longer for bond...\n");
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -390,14 +404,8 @@ void task_housekeeping(void* param){
         }
 
         if(ble_connected){ // Just send no matter what for now, for low battery only add && alert_battery
-            BattChar->setValue((uint8_t)battery_level);
-            ble_notify_status = BattChar->notify();
-            if(!ble_notify_status){
-                Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
-            } else {
-                Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified, disconnecting...\n");
-                ble_server->disconnect(curr_conn_handle);
-            }
+            ble_hk_packet.battery_level = battery_level;
+            xQueueSend(bleQueue_h, &ble_hk_packet, 0); // Send to BLE task to transmit
         } else {
             Serial.printf("HOUSEKEEPING: BATTERY ALERT FAIL -> BLE not connected\n");
         }

@@ -23,11 +23,12 @@
 #define broker_port 1883
 
 // Event group bits for event tasks
-#define DATA_TRANSMIT_BIT (1 << 0)
-#define RECONNECTION_BIT (1 << 1)
-#define BLE_ADVERTISE_BIT (1 << 2)
-#define HOUSEKEEPING_BIT (1 << 3)
-#define PROCESSING_BIT (1 << 4)
+#define DATA_TRANSMIT_BIT   (1 << 0)
+#define RECONNECTION_BIT    (1 << 1)
+#define BLE_ADVERTISE_BIT   (1 << 2)
+#define HOUSEKEEPING_BIT    (1 << 3)
+#define PROCESSING_BIT      (1 << 4)
+#define BLE_BIT             (1 << 5)
 
 
 
