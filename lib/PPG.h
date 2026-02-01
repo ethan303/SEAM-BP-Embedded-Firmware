@@ -2,13 +2,16 @@
 #include "MAX86174A/MAX86174A.h"
 #include "ppg_bpf_150.h"
 
-#define SERIAL_LENGTH 20
+#define SERIAL_LENGTH 18
 #ifndef PPG_H
 #define PPG_H
 
 #define DEBUG 1
+#define DEBUG_SERIAL 2
 
 #define NBMAX 28
+#define NA 3
+#define BL_WINDOW_SIZE 89
 
 
 // ============================================================================
@@ -27,16 +30,28 @@ struct PPG_Features {
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
+/*
 struct ppg_wavelength {
     uint64_t timestamp;
-    float history[NBMAX];
+   float lp_history[NBMAX];
     float lpfOutput[NBMAX];
-};
+    float bl_buffer[BL_WINDOW_SIZE];
+    int current_sample = 0;
+    float bl_sum;
+    float bl_count;
+    float bl_value;
+    bool full = false;
+    int32_t bl_rm;
+    float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
+    float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
+};  
+*/
 
-    
 
 // Peak detection constants
-#define MIN_PEAK_INTERVAL_SAMPLES 100   // Minimum interval between peaks (samples)
+#define MIN_PEAK_INTERVAL_SAMPLES 89   // Minimum interval between peaks (samples)
+#define MAX_BL_WINDOW 50
+
 
 // ============================================================================
 // CLASS DECLARATION
@@ -45,13 +60,13 @@ struct ppg_wavelength {
 class PPG {
 public:
     // Constructor
-    PPG();
+    PPG(int wl);
     
     // Initialization
-    void begin();                           // initialize the PPG module
+    static void begin();                    // initialize the PPG module
     
     // Main update loop
-    void update();                          // update the PPG data
+    void update(float);                          // update the PPG data
     
     // Window capture functions
     bool getPeakWindow(float* buffer);      // Copy the peak window to provided buffer
@@ -67,10 +82,12 @@ public:
   bool fullWindowReady;     // public so main can access
   void sendfiltSamp();
 
-  void lpFilter(ppg_wavelength&, float);
+  void lpFilter(float);
+  float bl_window_size = 50;
 
   static const int NUM_WAVELENGTHS = 4;
-  struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
+  // ppg_wavelength wavelength;
+  // struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
 
 
     const uint16_t NB = NBMAX;
@@ -78,24 +95,46 @@ public:
     -0.002006653696,-0.005975075532,-0.003611062188,  0.01062607672,  0.01884616353,
     -0.0009668574203, -0.02431140281,-0.000889534771,  0.04532999545,   0.0189374499,
     -0.07443191856, -0.05996578187,   0.1688641608,   0.4258316755,   0.4258316755,
-        0.1688641608, -0.05996578187, -0.07443191856,   0.0189374499,  0.04532999545,
+    0.1688641608, -0.05996578187, -0.07443191856,   0.0189374499,  0.04532999545,
     -0.000889534771, -0.02431140281,-0.0009668574203,  0.01884616353,  0.01062607672,
     -0.003611062188,-0.005975075532,-0.002006653696
     };
+
+    float C[28] = {
+     0.2439512040291, 0.001633472887129, 0.001569484890787, 0.001621059248925,
+   0.001545779015262, 0.001620955204066, 0.001479602858541, 0.001622713123593,
+   0.001827942835582, 0.001677115932978, 0.001690609948801, 0.001659448500861,
+   0.001632578229901, 0.001594004243588, 0.001594004243588, 0.001632578229901,
+   0.001659448500861, 0.001690609948801, 0.001677115932978, 0.001827942835582,
+   0.001622713123593, 0.001479602858541, 0.001620955204066, 0.001545779015262,
+   0.001621059248925, 0.001569484890787, 0.001633472887129,   0.2439512040291
+};
 
     bool meas1_ready = false;
     bool meas2_ready = false;
     bool meas3_ready = false;
     bool meas4_ready = false;
     bool ppg_debug_ready = false;
+    uint64_t timestamp;
+    float lp_history[NBMAX];
+    float lpfOutput[NBMAX];
+    float bl_buffer[BL_WINDOW_SIZE];
+    int current_sample = 0;
+    float bl_sum;
+    float bl_count;
+    float bl_value;
+    bool full = false;
+    int32_t bl_rm;
+    float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
+    float filtDerivative[NA];
+
+    // Baseline removal variables
+
 
 private:
 
 uint32_t lastWindowTime = 0;
 const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
-    // Filter functions
-    void hpfFilter(ppg_wavelength &wl, float input);                       // apply high-pass FIR filter to the raw sample
-    void lpfFilter(ppg_wavelength &wl);                       // apply low-pass FIR filter to the HPF output
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
@@ -105,15 +144,12 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     uint32_t filtIndex;
 
 // ---------- Driver Object ----------
-    MAX86174* ppg_sensor;
-
-    
+    static MAX86174* ppg_sensor;
     // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
    const uint16_t fs = 250;                 // Sampling frequency in Hz
    const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms
    const uint16_t numCoefficients = 73;     // Number of FIR filter coefficients
-   static const uint16_t NA = 3;
    float maxDiff;                         // Peak variable for showing on debugging plots
    
    
@@ -132,7 +168,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
 
 
   struct ppg_wavelength ppg_wv[4];
-
 
     // ---------- Window Buffers ----------
 static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
@@ -154,7 +189,9 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
 uint16_t historyWriteIndex = 0;                   // Write index for history buffer
 bool historyInitialized = false;                   // Flag when history buffer is full
 
-    
+// Baseline removal information
+    float baselineUpdate(ppg_wavelength &wl, float input);
+    int BLcount = 0;
 
     // ---------- Peak Detection State Machine ----------
     enum ProcStateECG { 
