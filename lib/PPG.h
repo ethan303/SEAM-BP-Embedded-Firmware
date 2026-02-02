@@ -69,7 +69,7 @@ public:
 
   void lpFilter(ppg_wavelength&, float);
 
-  static const int NUM_WAVELENGTHS = 4;
+  static const int NUM_WAVELENGTHS = 3;
   struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
 
 
@@ -84,8 +84,9 @@ public:
     };
 
     bool meas1_ready = false;
+    bool meas2_ready = false;
     bool meas3_ready = false;
-    bool meas4_ready = false;
+   // bool meas4_ready = false;
     bool ppg_debug_ready = false;
     uint32_t nsamp_ppg = 0;
 

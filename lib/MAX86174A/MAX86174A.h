@@ -76,6 +76,12 @@
 #define MAX86174_MEAS_TINT 0b00011000     // maximum integration time
 #define LED_SETTLING 0b00001000
 #define PD_SETTLING 0b11100000
+
+
+#define LED1_DRV 0b00000000
+#define LED2_DRV 0b00000001
+#define LED3_DRV 0b00000010
+#define LED4_DRV 0b00000011
 // ------------------------------------------------------ 
 
 // For System Config 1
