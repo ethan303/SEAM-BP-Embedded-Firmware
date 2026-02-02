@@ -1,4 +1,4 @@
-#define DEBUG 0
+#define DEBUG 1
 #define SLEEP 0
 
 // Common I2C bus pins (for both sensors)
@@ -15,8 +15,8 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "Casa de Willis"
-#define password ""
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
 #define broker_id "10.86.24.213"

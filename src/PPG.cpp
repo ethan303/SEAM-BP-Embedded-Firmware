@@ -106,6 +106,7 @@ void PPG::update() {
       //  filtIndex++;
 
         int wl = -1;
+        Serial.printf("PPG Tag: %02X\n", raw_sample.tag);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: wl = 0; meas1_ready = true; /*Serial.printf("MEAS1 READY\n");*/ break;  // 950nm on PD2 (PD2 on chip)
             case MAX86174_TAG_MEAS3_PPG2: wl = 2; meas3_ready = true; /*Serial.printf("MEAS3 READY\n");*/ break;  // 810nm on PD2 (PD2 on chip)

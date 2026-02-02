@@ -277,7 +277,7 @@ private:
     void writeRegister8(uint8_t address, uint8_t reg, uint8_t value);
     byte getReadPointer();
     byte getWritePointer();
-    int num_active_channels = 4;        // change from 1 to 3 so that we are reading from 3 LEDs ? 
+    int num_active_channels = 3;        // change from 1 to 3 so that we are reading from 3 LEDs ? 
 };
 
 
