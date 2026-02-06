@@ -5,34 +5,11 @@
 #include "pt_bpf_200hz.h"
 #include "ecg_lpf_400hz.h"
 #include "ArduinoJson.h"
+#include "Sparkfun_ADS1219.h"
+#include "definitions.h"
+#include "filters/ecg_lpf_hf.h"
+#include "NimBLEDevice.h"
 
-#define SERIAL_LENGTH 22
-#define DRDY_PIN 6
-#define CSB_PIN 5
-#define SCK_PIN 36
-#define MOSI_PIN 35
-#define MISO_PIN 37
-#define TEST_LED 11
-#define ECG_LEN 15
-#define HRV_WIN 20
-
-#define FS 400 // CHANGE HERE
-#define TS 1/FS
-#define FS_PT 200
-#define TS_PT 5
-
-// PT Algorithm preprocessor defines (ALL @ 267 Hz)
-#define INIT_SAMPLES FS_PT*2 // # of learning phase samples @ 267 Hz
-#define DERIVATIVE_HISTORY 5
-#define MWI_WINDOW_SIZE 30
-#define BPF_SIZE 76 // may change
-#define SQUARED_SIZE 74
-#define INITIAL_AVG FS_PT // Init to 60bpm to begin with
-#define RR_BUF_SIZE 8
-#define MIN_RR_SAMPLES 200/TS_PT // minimum amount of samples before searching again (200ms @ 267 Hz)
-#define SOFT_RR_SAMPLES 360/TS_PT // If RR interval detected is <= 360ms, could be a T-wave. this tracks # samples for that
-
-#define ML_WINDOW_SIZE 1250
 
 class ECG {
 public:
@@ -54,20 +31,34 @@ struct ecg_feature_packet {
   uint64_t rp_time;
 };
 
+struct ble_packet {
+    float hrv;
+    int32_t hr;
+};
+
+struct ble_packet ble_feature_packet;
+
 
     ECG(); // constructor with DRDY pin
     
     void begin(); // initialize the ECG module
-    void update(int16_t); // update the ECG data
+    void update(int32_t); // update the ECG data
     float getFilteredSample(); // get the latest filtered ECG sample
     uint16_t getRRInterval(); // get the latest RR interval
     bool RpeakDetected(); // Flag if a new R-peak is detected
     bool getPeakWindow(float* buffer); // Copy the peak window to provided buffer
     int32_t rawSample; // Latest raw ECG sample
+    bool ecg_debug_ready;
 
-    // Driver Object
-    volatile int32_t ecg_fifo[ECG_LEN]; // Make this public for interrupt access
+
+
+    // FIFO Variables & Functions
+    volatile uint32_t fifo_size = 0;
+    int32_t ecg_fifo[ECG_LEN];
+    volatile int32_t fifo_head = 0;
+    volatile int32_t fifo_tail = 0;
     void pushSample(int32_t);
+    bool getSample(int32_t&);
 
     bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
@@ -76,11 +67,19 @@ struct ecg_feature_packet {
     uint64_t timestamp = 0;
     float fractional_ms = 0;
 
-    bool led_state_ecg = false;
+    
+    bool pt_samp_ready = false;
+    int32_t pt_sample;
+    uint32_t nsamp_pt = 0;
+
+    
 
     bool ml_send = false;
 
-     int32_t ml_sample;
+    int32_t ml_sample;
+
+    // Driver object
+    SfeADS1219ArdI2C ads1219;
 
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
@@ -90,45 +89,36 @@ private:
     // Pan-Tompkins algorithm functions
     float panTompkinsDerivative(); // 5-point derivative filter
     void ptFiltering();
-    void sendSerialECG(uint32_t, int32_t, int32_t, int32_t, int32_t);
+    void sendSerialECG(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
     void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
     void extractFeatures(uint32_t, int);
     void updateHRV(int32_t rr); // input is rr in ms
-
-    // Interpolation and sending to ML
-    bool splineInterpolator(float);
 
     // Debug features function (dumps full windwo with extracted features marked)
     void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
     
-// ---------- Pins ----------
-    uint8_t _drdyPin; // Data Ready pin
+
+
 
 // ---------- Sampling / timing ----------
 
     volatile uint32_t nsamp = 0;
-    uint32_t nsamp_pt = 0;
+
     const uint16_t fs = FS; // Sampling frequency in Hz
     const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
     const uint16_t numCoefficients_BPF = 76; // Number of FIR filter coefficients
  
-    // Fifo variables
-    volatile int8_t fifo_head;
-    volatile int8_t fifo_tail;
-    volatile uint32_t fifo_size;
     
     uint8_t msg[SERIAL_LENGTH];
 
 // ---------- Raw / filtered signals ----------
-  float raw_buf[BPF_SIZE]; // History buffer for FIR filter
-  float ecg_lpf_buf[ML_L];
-  int32_t mlWindow[500]; // 5 second window -> use this (find latencies) for capturePeakWindow
-  uint32_t ml_index = 0;
-  int32_t finalMLBuffer[1250];
-  uint32_t wait_samples = 50; // Wait for enough samples to arrive
-
- 
+  float raw_buf[HF_LPF_L]; // History buffer for FIR filter
+  float ecg_hf_lpf_buf[HF_LPF_L];
+  float ecg_data_buf[HF_LPF_L];
+  uint8_t ds_count = 0;
+  int64_t ds_sum = 0;
+  
 
 
 // ---------- Baseline ----------
@@ -214,7 +204,7 @@ float prev_slope = 0; // Slope tracking for T wave supression in SOFT refractory
 
 int32_t sum_pt = 0;
 uint16_t pt_count = 0;
-int32_t pt_sample;
+
 
 JsonDocument feature_doc;
 JsonDocument ml_data;

@@ -10,8 +10,9 @@ bool MAX86174::begin(TwoWire &wirePort, uint32_t i2cSpeed)
 
     _i2cPort = &Wire; // Grab which port the user wants us to use
 
-    _i2cPort->begin();
-    _i2cPort->setClock(i2cSpeed);
+    // Don't initialize hardware here, already did it in main.cpp
+    // _i2cPort->begin();
+    // _i2cPort->setClock(i2cSpeed);
 
     _i2caddr = MAX86174_ADDRESS;
 
@@ -86,13 +87,6 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100);
 
-    // 850 nm -> on PD2 (PD2, so PPG2 with config): LED2_DRV, GET MEAS2_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  1); // AMB = 0, DRVa = 2
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
-    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  150); 
-
     // 810 nm -> on PD2 (PD2, so PPG2 with config): LED3_DRV, GET MEAS3_PPG2
     writeRegister8(_i2caddr, MAX86174_MEAS3_SEL,  2); // AMB = 0, DRVa = 3
     writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
@@ -108,43 +102,7 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS4_LEDA_CURRENT,  150); 
     
 
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS3_EN + MAX86174_BM_MEAS4_EN);
-    
-     
-            // CONFIG SETUP 2: 
-            // MEAS1, LED1 DRVA = 0x0, PDSEL = PD1 to PPG1 and PD2 to PPG2 (shutdown) = 0x2
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_SEL, 0); // Drives 950nm                                                     // AMB[6] = 0 | DRVA = 0x0 = LED1
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, 0x82);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED
-            // //writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, 0x48); // 12.0 micros LED settling time, 16.1 micros PD settling time
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            // writeRegister8(_i2caddr, MAX86174_MEAS1_LEDB_CURRENT, 100);
-
-            // MEAS2, LED2 DRVA = 0x1, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, MAX86174_DRVA_LED2);  // Drives 850nm                                                   // AMB[6] = 0 | DRVA = 0x1 = LED2
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_0);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, PD_SETTLING + LED_SETTLING); // MIN Settling time, PD/LED 
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            // writeRegister8(_i2caddr, MAX86174_MEAS2_LEDB_CURRENT, 100);
-
-            // // MEAS3, LED3 DRVA = 0x2, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_SEL, MAX86174_DRVA_LED3);    // Drives 810nm                                                      // AMB[6] = 0 | DRVA = 0x2 = LED3
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_MEAS_AVER_0);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_3, PD_SETTLING + LED_SETTLING); // MIN Settling time, PD/LED 
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            // writeRegister8(_i2caddr, MAX86174_MEAS3_LEDB_CURRENT, 100);
-
-            // NOT ON MY BOARD CURRENTLY ******** ORIGINAL BOARD SETUP LED1 NOT ON HERE
-            // MEAS4, LED4 DRVA = 0x3, PDSEL = PD1 to PPG1 and PD2 to PPG2 (ignore) = 0x2
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_SEL, MAX86174_DRVA_LED4);                                                       // AMB[6] = 0 | DRVA = 0x3 = LED4
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_1, MAX86174_PDSEL_2 + MAX86174_BM_MEAS_TINT + MAX86174_MEAS_AVER_2);     // PD1 to PPG1, PD2 to PPG2; max integration time, avg 4
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_2, (1 << 4) + (3 <<2) + 3);                                              // Range (RGE)
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // MIN Settling time, PD/LED 
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_LEDA_CURRENT,  100); // 25 Milliamps with range set to 1 (AND THIS TO 100)
-            // writeRegister8(_i2caddr, MAX86174_MEAS4_LEDB_CURRENT, 100);
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS3_EN + MAX86174_BM_MEAS4_EN);
    
 
     delay(10);
@@ -166,6 +124,7 @@ void MAX86174::setup()
     status();
 
 }
+
 void MAX86174::printConfig() {
     auto sys_cfg_1 = readRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1);
     auto sys_cfg_2 = readRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2);

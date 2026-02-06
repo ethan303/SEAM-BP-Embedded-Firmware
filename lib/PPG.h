@@ -1,17 +1,14 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
 #include "ppg_bpf_150.h"
+#include "definitions.h"
 
-#define SERIAL_LENGTH 18
 #ifndef PPG_H
 #define PPG_H
 
-#define DEBUG 1
-#define DEBUG_SERIAL 2
 
-#define NBMAX 28
-#define NA 3
-#define BL_WINDOW_SIZE 89
+
+
 
 
 // ============================================================================
@@ -51,6 +48,9 @@ struct ppg_wavelength {
 // Peak detection constants
 #define MIN_PEAK_INTERVAL_SAMPLES 89   // Minimum interval between peaks (samples)
 #define MAX_BL_WINDOW 50
+
+#define NBMAX 28
+#define NA 3
 
 
 // ============================================================================
@@ -111,14 +111,12 @@ public:
 };
 
     bool meas1_ready = false;
-    bool meas2_ready = false;
     bool meas3_ready = false;
     bool meas4_ready = false;
     bool ppg_debug_ready = false;
     uint64_t timestamp;
     float lp_history[NBMAX];
     float lpfOutput[NBMAX];
-    float bl_buffer[BL_WINDOW_SIZE];
     int current_sample = 0;
     float bl_sum;
     float bl_count;
@@ -167,7 +165,7 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
 
 
-  struct ppg_wavelength ppg_wv[4];
+  //struct ppg_wavelength ppg_wv[4];
 
     // ---------- Window Buffers ----------
 static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
@@ -190,8 +188,8 @@ uint16_t historyWriteIndex = 0;                   // Write index for history buf
 bool historyInitialized = false;                   // Flag when history buffer is full
 
 // Baseline removal information
-    float baselineUpdate(ppg_wavelength &wl, float input);
-    int BLcount = 0;
+   /// float baselineUpdate(ppg_wavelength &wl, float input);
+   // int BLcount = 0;
 
     // ---------- Peak Detection State Machine ----------
     enum ProcStateECG { 

@@ -4,15 +4,10 @@
 
 extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
+extern SemaphoreHandle_t i2c_lock;
 
-
-    float bl_buffer[BL_WINDOW_SIZE];
     float current_sample = 0;
-    float bl_sum;
-    float bl_count;
-    float bl_value;
     bool full = false;
-    float bl_rm;
 
 PPG::PPG(int wl) {
     // Create MAX86174 object
