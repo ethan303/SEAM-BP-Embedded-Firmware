@@ -76,11 +76,55 @@ void PPG::begin() {
 
 void PPG::update(float input) {
     static uint32_t current_time = millis();
+<<<<<<< HEAD
             lpFilter(input);   // Apply low-pass filter
             #if DEBUG == 1
             #endif
             detectPeak();  // Detect peaks in filtered signal
 }   
+=======
+    
+    while(!empty()){
+        
+        
+        readSample();
+        
+      //  hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
+      //  lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
+
+        // Store in history buffer (circular)
+       // filteredHistory[historyWriteIndex] = filteredSample[0];
+      //  derivativeHistory[historyWriteIndex] = filtDerivative[0];
+       // historyTimestamps[historyWriteIndex] = sample_timestamp;
+       // historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
+      //  filtIndex++;
+
+        int wl = -1;
+        Serial.printf("PPG Tag: %02X\n", raw_sample.tag);
+        switch(raw_sample.tag){
+            case MAX86174_TAG_MEAS1_PPG2: wl = 0; meas1_ready = true; /*Serial.printf("MEAS1 READY\n");*/ break;  // 950nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: wl = 1; meas2_ready = true; /*Serial.printf("MEAS3 READY\n");*/ break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: wl = 2; meas3_ready = true; /*Serial.printf("MEAS4 READY\n");*/ break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
+        }
+
+        if(wl != -1){ // If this is a valid measurement we're looking for
+            float input = (float)(raw_sample.val);
+            lpFilter(wavelengths[wl], input);
+            
+            #if DEBUG == 1
+                if(meas1_ready && meas2_ready && meas3_ready){
+                    // All samples ready, assemble csv row
+                    nsamp_ppg++; // Increment for all wavelengths (100Hz)
+                    meas1_ready = false;
+                    meas2_ready = false;
+                    meas3_ready = false;
+                    ppg_debug_ready = true; // Trigger to main.cpp processing task that ppg samples ready
+                }
+            #endif 
+        }  
+    }
+}
+>>>>>>> 24ca08b130daee8e6e487d43cb5f976519b8429f
 
 void PPG::lpFilter(float input){
     // Shift history buffer (raw input samples)

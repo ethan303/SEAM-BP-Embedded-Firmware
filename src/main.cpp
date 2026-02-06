@@ -562,8 +562,8 @@ void task_debug(void* param){
             //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
             ppg_debug_json["PPG timestamp (ms)"] = (float)myPPG.nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = myPPG.wavelengths[0].lpfOutput[0];
-            ppg_debug_json["810nm"] = myPPG.wavelengths[2].lpfOutput[0];
-            ppg_debug_json["670/770nm"] = myPPG.wavelengths[3].lpfOutput[0];
+            ppg_debug_json["810nm"] = myPPG.wavelengths[1].lpfOutput[0];
+            ppg_debug_json["670/770nm"] = myPPG.wavelengths[2].lpfOutput[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
              mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()

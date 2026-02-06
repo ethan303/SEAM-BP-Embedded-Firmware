@@ -85,9 +85,14 @@ public:
   void lpFilter(float);
   float bl_window_size = 50;
 
+<<<<<<< HEAD
   static const int NUM_WAVELENGTHS = 4;
   // ppg_wavelength wavelength;
   // struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
+=======
+  static const int NUM_WAVELENGTHS = 3;
+  struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
+>>>>>>> 24ca08b130daee8e6e487d43cb5f976519b8429f
 
 
     const uint16_t NB = NBMAX;
@@ -111,8 +116,9 @@ public:
 };
 
     bool meas1_ready = false;
+    bool meas2_ready = false;
     bool meas3_ready = false;
-    bool meas4_ready = false;
+   // bool meas4_ready = false;
     bool ppg_debug_ready = false;
     uint64_t timestamp;
     float lp_history[NBMAX];

@@ -50,6 +50,8 @@ void MAX86174::setup()
     delay(10);
     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00000001); // Reset Device,
     delay(20);
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00000100); // Removing PPG1 
+    writeRegister8(_i2caddr, MAX86174_OUTPUT_PIN_CONFIG, 0x01); 
     // Frame Rate Configuration - 100 Hz
     writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0x00);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x01);
@@ -73,7 +75,7 @@ void MAX86174::setup()
      770nm => LED4_DRV <- TO THIS
      810nm => LED3_DRV
      850nm => LED2_DRV
-     950nm => LED1_DRV
+     950nm => LED1_DRV  
      PD6 => PD1_IN2 -> SFH_2706: 950nm
      PD2 => PD2_IN2 -> VEMD8080: 670/770nm, 810nm, 850nm
 
@@ -81,28 +83,28 @@ void MAX86174::setup()
      // THIS WORKS VVVVVVVVVVVVVVVVVVVVVVVVVVV
 
     // 950 nm -> on PD6 (PD1, so PPG1 with config): LED1_DRV, GET MEAS1_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  0); // AMB = 0, DRVa = 1
+    writeRegister8(_i2caddr, MAX86174_MEAS1_SEL,  LED1_DRV); // AMB = 0, DRVa = 0
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // PD2, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE) (0010 0011) -> LED_RGE = 2
     writeRegister8(_i2caddr, MAX86174_MEAS1_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
-    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100);
+    writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 37.5 mA
 
-    // 810 nm -> on PD2 (PD2, so PPG2 with config): LED3_DRV, GET MEAS3_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS3_SEL,  2); // AMB = 0, DRVa = 3
+    // 810 nm -> on PD2 (PD2, so PPG2 with config): LED2_DRV, GET MEAS2_PPG2
+    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  LED2_DRV); // AMB = 0, DRVa = 1
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
+    writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100);
+
+    // 670 nm -> on PD2 (PD2, so PPG2 with config): LED3_DRV, GET MEAS3_PPG2
+    writeRegister8(_i2caddr, MAX86174_MEAS3_SEL,  LED3_DRV); // AMB = 0, DRVa = 2
     writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
     writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
     writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
-    writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  150);
-
-    // 670-770 nm -> on PD2 (PD2, so PPG2 with config): LED4_DRV, GET MEAS4_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS4_SEL,  3); // AMB = 0, DRVa = 4
-    writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    writeRegister8(_i2caddr, MAX86174_MEAS4_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
-    writeRegister8(_i2caddr, MAX86174_MEAS4_LEDA_CURRENT,  150); 
+    writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  100); 
     
 
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS3_EN + MAX86174_BM_MEAS4_EN);
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS3_EN); // Enable MEAS1, MEAS3, MEAS4
    
 
     delay(10);
