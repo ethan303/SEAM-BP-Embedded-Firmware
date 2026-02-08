@@ -6,8 +6,13 @@
 #define FS 200
 #define MWI_LENGTH 30
 #define BPF_LENGTH PT_L // 76
+#define RP_LENGTH 10
 #define DERIVATIVE_HISTORY 5
 #define WINDOW_SIZE 400 // 2s at 200Hz
+
+#define MWI_DELAY (MWI_LENGTH - 1) / 2
+#define BPF_DELAY (BPF_LENGTH - 1) / 2
+#define DERIV_DELAY (DERIVATIVE_HISTORY - 1) / 2
 
 enum PeakState {INIT, LEARNING, SEARCH_PEAK, SEARCH_BACK};
 enum ECGState {INIT_FILTERS, RPEAK_DETECT};
@@ -31,12 +36,38 @@ int32_t windowBuffer[WINDOW_SIZE] = {0};
 bool NewSlopeRise = false;
 bool OldSlopeRise = false;
 
+// Variables for INIT_STATE
+int32_t max_sample = 0;
+int32_t avg_sample = 0;
+int32_t initial_threshold = 0;
+
+// Variables for LEARNING
+struct rp_t {
+    int32_t peak_val;
+    uint64_t peak_time;
+};
+struct rp_t rp_buf[RP_LENGTH];
+int32_t rr_ints[RP_LENGTH];
+uint32_t num_init_peaks = 0;
+uint32_t num_false_peaks = 0;
+int64_t noise_estimate = 0;
+int32_t npkf = 0;
+int32_t spkf = 0;
+int32_t peakf = 0;
+int32_t rr_low_thresh = 0;
+int32_t rr_high_thresh = 0;
+int32_t rr_missed_thresh = 0;
+
+
+// Variables for SEARCH_PEAK
+int32_t rp_value;
+
 
 void detectRPeak();
 void update(int32_t);
 void filter(int32_t);
 
-int nsamp = 0;
+uint64_t nsamp = 0;
 int32_t file_sample;
 
 int main(){ // Driver function
@@ -122,9 +153,17 @@ void detectRPeak() {
         // Precondition that buffers and filters are intialized
         case INIT:
             /*  INIT STATE
-                Searches for 2 seconds (might change) and finds slopes and sets thresholds
+                Takes 2s to calculate initial threshold for learning
             */
-            
+            if(mwi_buf[0] > max_sample){ // Just finding max val here
+                max_sample = mwi_buf[0];
+            }
+            avg_sample += mwi_buf[0]; // Accumulate sum for avg calculation
+            if(nsamp >= 3*FS){ // Finished running initial threshold phase
+                avg_sample /= 2*FS; // Average
+                initial_threshold = (max_sample - avg_sample)/2 + avg_sample; 
+                peak_state = LEARNING;
+            }
         break;
        
 
@@ -136,12 +175,62 @@ void detectRPeak() {
                 NewSlopeRise = false;
             }
 
-            if(OldSlopeRise && !NewSlopeRise){
-                // Detected falling now from last slope detected
-
-                // Possible R-Peak detected
-                if(mwi_buf[1] > )
+            if(OldSlopeRise && !NewSlopeRise){  // Detected falling now from last slope detected
+                if(mwi_buf[1] > initial_threshold){ // Possible R-Peak detected? (1 samp in the past is peak in this case)
+                    for(int i = RP_LENGTH-1; i > 0; i--){
+                        rp_buf[i].peak_val = rp_buf[i-1].peak_val;
+                        rp_buf[i].peak_time = rp_buf[i-1].peak_time;
+                    }
+                    rp_buf[0].peak_val = mwi_buf[1];
+                    rp_buf[0].peak_time = nsamp-1;
+                    num_init_peaks++;
+                } else { // Didn't meet initial threshold, keep # of false peaks & running sum for noise calculation
+                    noise_estimate += mwi_buf[1];
+                    num_false_peaks++;
+                }
             }
+            OldSlopeRise = NewSlopeRise;
+            if(nsamp >= 5*FS + 3*FS){ // End of 5s period (we might shorten this for the bottle)
+                // Now calculate noise, signal and peak thresholds as well as rr thresholds
+                int temp = 0;
+                for(int i = 0; i < num_init_peaks-1; i++){
+                    rr_ints[i] = rp_buf[i].peak_time - rp_buf[i+1].peak_time;
+                    temp += rp_buf[i].peak_val;
+                }
+                temp += rp_buf[num_init_peaks-1].peak_val; // Add edge case to avoid another loop
+
+                npkf = noise_estimate/num_false_peaks;  // Calculate noise threshold over init period
+                spkf = temp/num_init_peaks;             // Calculate signal threshold over init period
+                peakf = npkf + (spkf-npkf) * 0.5f;      // use midpoint between them for now
+                rr_low_thresh = rp_buf[0].peak_time + 0.7f*rr_ints[0];
+                rr_high_thresh = rp_buf[0].peak_time + 1.3f*rr_ints[0];
+                rr_missed_thresh = rp_buf[0].peak_time + 1.6f*rr_ints[0];
+                peak_state = SEARCH_PEAK; 
+            }
+        break;
+
+        case SEARCH_PEAK:
+            if(mwi_buf[0] > mwi_buf[1]){
+                NewSlopeRise = true;
+            } else {
+                NewSlopeRise = false;
+            }
+
+            // Check if we missed the beat yet (impossible physiologically)
+            if(nsamp >= rr_missed_thresh){
+
+            }
+
+            if(OldSlopeRise && !NewSlopeRise){
+                if(mwi_buf[1] > peakf){
+                    // Might be a peak, check window for timing
+                    if(nsamp >= rr_low_thresh){ // Within physiologically possible time, so peak!
+                        rp_value = raw_buf[MWI_DELAY + BPF_DELAY + DERIV_DELAY + 1]; // Get actual value in raw buffer
+
+                    }
+                }
+            }
+
         break;
 
 
