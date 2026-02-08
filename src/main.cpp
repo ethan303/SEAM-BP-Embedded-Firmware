@@ -12,28 +12,6 @@
 #include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
 
-#define DEBUG 1
-#define DEBUG_SERIAL 2  // set to 2 for serial sends, set to anything else for MQTT
-
-// AD8232 -> ESP32S3 pin definitions
-#define LO_N 10
-#define LO_P 9
-#define SDN 6
-
-// ADS1219 -> ESP32S3 pin definitions
-#define RDY 13
-#define RST 12
-
-#define ECG_LEN 20 // 20 samples max in fifo
-
-// WiFi Credentials:
-#define ssid "Student5"
-#define password "Go Chargers!"
-
-// MQTT Credentials:
-#define broker_id "10.86.24.213"
-#define broker_port 1883
-
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
 const char* ntpServer = "pool.ntp.org";
 
@@ -641,7 +619,7 @@ void gpio_init(){
 	digitalWrite(LED_BUILTIN, LOW);
 }
 
-void PPG_begin () {
+void PPG_begin() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
     ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp

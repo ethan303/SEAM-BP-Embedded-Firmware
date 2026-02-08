@@ -27,22 +27,21 @@ struct PPG_Features {
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
-/*
 struct ppg_wavelength {
     uint64_t timestamp;
    float lp_history[NBMAX];
     float lpfOutput[NBMAX];
-    float bl_buffer[BL_WINDOW_SIZE];
+    //float bl_buffer[BL_WINDOW_SIZE];
     int current_sample = 0;
     float bl_sum;
     float bl_count;
     float bl_value;
     bool full = false;
     int32_t bl_rm;
-    float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
-    float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
+   // float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
+    //float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
 };  
-*/
+
 
 
 // Peak detection constants
@@ -85,14 +84,8 @@ public:
   void lpFilter(float);
   float bl_window_size = 50;
 
-<<<<<<< HEAD
-  static const int NUM_WAVELENGTHS = 4;
-  // ppg_wavelength wavelength;
-  // struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
-=======
   static const int NUM_WAVELENGTHS = 3;
   struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
->>>>>>> 24ca08b130daee8e6e487d43cb5f976519b8429f
 
 
     const uint16_t NB = NBMAX;
