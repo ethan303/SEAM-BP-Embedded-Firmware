@@ -5,15 +5,15 @@
 
 #define FS 200
 #define MWI_LENGTH 30
-#define BPF_LENGTH PT_L // 76
+#define XFILT_LEN 25
+#define YFILT_LEN 50
+#define ZFILT_LEN 2
 #define RP_LENGTH 5
 #define DERIVATIVE_HISTORY 5
 #define WINDOW_SIZE 400 // 2s at 200Hz
 
-const int BPF_DELAY = (BPF_LENGTH - 1) / 2;
-const int MWI_DELAY = (MWI_LENGTH - 1) / 2;
-const int DERIV_DELAY = (DERIVATIVE_HISTORY - 1) / 2;
-const int TOTAL_DELAY = BPF_DELAY + DERIV_DELAY + MWI_DELAY; // Total processing delay from raw sample to MWI output
+const int XFILT_DELAY = (XFILT_LEN - 1) / 2;
+const int YFILT_DELAY = (YFILT_LEN - 1) / 2;
 
 enum PeakState {INIT, LEARNING, SEARCH_PEAK, SEARCH_BACK};
 enum ECGState {INIT_FILTERS, RPEAK_DETECT};
@@ -21,11 +21,9 @@ PeakState peak_state;
 ECGState ecg_state;
 
 // Processing buffers
-int32_t raw_buf[WINDOW_SIZE] = {0}; // Window size == 400 for searchback and accounting for group delay
-int32_t bpf_buf[BPF_LENGTH] = {0};
-int32_t mwi_buf[MWI_LENGTH] = {0};
-int32_t sq_buf[MWI_LENGTH] = {0};
-int32_t deriv_buf[DERIVATIVE_HISTORY] = {0};
+int32_t x[XFILT_LEN] = {0}; // Window size == 400 for searchback and accounting for group delay
+int32_t y[YFILT_LEN] = {0};
+int32_t z[ZFILT_LEN] = {0};
 
 // R-Peak Detection Algorithm variables
 bool NewSlopeRise = false;
@@ -100,40 +98,25 @@ int main(){ // Driver function
 
 void filter(int32_t raw_sample){
     // 1.) Shift all buffers first
-    for(int i = BPF_LENGTH-1; i > 0; i--) bpf_buf[i] = bpf_buf[i-1];
-    
-    for(int i = WINDOW_SIZE-1; i > 0; i--) raw_buf[i] = raw_buf[i-1];
-
-    for(int i = MWI_LENGTH - 1; i > 0; i--){
-        mwi_buf[i] = mwi_buf[i-1];
-        sq_buf[i] = sq_buf[i-1];
-    }
-    for (int i = DERIVATIVE_HISTORY - 1; i > 0; i--) {
-        deriv_buf[i] = deriv_buf[i - 1];
+	double temp; 
+    for(int i = XFILT_LEN - 1; i > 0; i--) 
+        x[i] = x[i-1];
+    for(int i = YFILT_LEN - 1; i > 0; i--) 
+        y[i] = y[i-1];
+    for(int i = ZFILT_LEN - 1; i > 0; i--){
+        z[i] = z[i-1];
     }
 
-    raw_buf[0] = raw_sample;
+    x[0] = raw_sample;
+    temp = 1.3073*y[1]-.49184*y[2]+.046133*x[0]+.092265*x[1]+.046133*x[2];
+	if (temp > 0)
+		temp+=0.5;
+	else
+		temp-=0.5;
 
-    // 2.) Perform BPF (already shifted)
-    float temp_bpf = 0;
-    for(int i = 0; i < BPF_LENGTH; i++){
-        temp_bpf += PT_BPF[i] * raw_buf[i]; // pt sample is downsamp_200led to 200Hz
-    }
-    bpf_buf[0] = (int32_t)temp_bpf;
+    y[0] = (int) temp; 
 
-    // 3.) Perform 5-point derivative (causal version)
-    deriv_buf[0] = bpf_buf[0];
-    float deriv = (-deriv_buf[4] - 2.0f * deriv_buf[3] + 2.0f * deriv_buf[1] + deriv_buf[0]) / (8.0f);
-
-    // 4.) Square derivative
-    sq_buf[0] = deriv * deriv;
-
-    // 5.) Compute MWI
-    int64_t temp_mwi = 0;
-    for(int i = 0; i < MWI_LENGTH; i++){
-        temp_mwi += sq_buf[i];
-    }
-    mwi_buf[0] = (int32_t)(temp_mwi / MWI_LENGTH);
+	z[0]=z[1]-(y[0]>>5)+y[16]-y[17]+(y[32]>>5);
 
     
 }
@@ -157,7 +140,7 @@ void update(int32_t incoming_sample){ // Feed in one sample at a time
     }
 
     // Always write out the samples for testing purposes, mimicking real-time output
-    write_samples(nsamp, raw_buf[0], bpf_buf[0], mwi_buf[0], main_rr != 0 ? 500 : 0);
+    write_samples(nsamp, x[0], y[0], z[0], main_rr != 0 ? 500 : 0);
 }
 
 void write_samples(int sample_num, int32_t raw, int32_t bpf, int32_t mwi, int peak_detected){
@@ -178,10 +161,10 @@ int detectRPeak() {
             /*  INIT STATE
                 Takes 2s to calculate initial threshold for learning
             */
-            if(mwi_buf[0] > max_sample){ // Just finding max val here
-                max_sample = mwi_buf[0];
+            if(z[0] > max_sample){ // Just finding max val here
+                max_sample = z[0];
             }
-            avg_sample += mwi_buf[0]; // Accumulate sum for avg calculation
+            avg_sample += z[0]; // Accumulate sum for avg calculation
             if(nsamp >= 3*FS){ // Finished running initial threshold phase
                 avg_sample /= 2*FS; // Average
                 initial_threshold = (max_sample - avg_sample)/2 + avg_sample; 
@@ -194,7 +177,7 @@ int detectRPeak() {
             /*  LEARNING STATE
                 Takes 2 more seconds to calculate other thresholds for learning phase
             */
-            if(mwi_buf[0] > mwi_buf[1]){
+            if(z[0] > z[1]){
                 // Have slope rise currently
                 NewSlopeRise = true;
             } else {
@@ -202,16 +185,16 @@ int detectRPeak() {
             }
 
             if(OldSlopeRise && !NewSlopeRise){  // Detected falling now from last slope detected
-                if(mwi_buf[1] > initial_threshold){ // Possible R-Peak detected? (1 samp in the past is peak in this case)
+                if(z[1] > initial_threshold){ // Possible R-Peak detected? (1 samp in the past is peak in this case)
                     for(int i = RP_LENGTH-1; i > 0; i--){
                         rp_buf[i].peak_val = rp_buf[i-1].peak_val;
                         rp_buf[i].peak_time = rp_buf[i-1].peak_time;
                     }
-                    rp_buf[0].peak_val = mwi_buf[1];
+                    rp_buf[0].peak_val = z[1];
                     rp_buf[0].peak_time = nsamp-1;
                     num_init_peaks++;
                 } else { // Didn't meet initial threshold, keep # of false peaks & running sum for noise calculation
-                    noise_estimate += mwi_buf[1];
+                    noise_estimate += z[1];
                     num_false_peaks++;
                 }
             }
@@ -243,7 +226,7 @@ int detectRPeak() {
         break;
 
         case SEARCH_PEAK:
-            if(mwi_buf[0] > mwi_buf[1]){
+            if(z[0] > z[1]){
                 NewSlopeRise = true;
             } else {
                 NewSlopeRise = false;
@@ -281,18 +264,18 @@ int detectRPeak() {
             } else {
                 // Not missed, so check for peak candidate
                 if(OldSlopeRise && !NewSlopeRise){ // Detected falling edge, check if it's a peak candidate
-                    if(mwi_buf[1] < peakf){ // Below threshold, so noise, update values and max candidates/times
-                        npkf = 0.125*mwi_buf[1] + 0.875*npkf; // Update noise threshold
+                    if(z[1] < peakf){ // Below threshold, so noise, update values and max candidates/times
+                        npkf = 0.125*z[1] + 0.875*npkf; // Update noise threshold
                         peakf = npkf + (spkf-npkf)*0.5f;
-                        if(mwi_buf[1] > max_candidate && (nsamp >= rr_low_thresh) && (nsamp <= rr_high_thresh)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
-                            max_candidate = mwi_buf[1];
+                        if(z[1] > max_candidate && (nsamp >= rr_low_thresh) && (nsamp <= rr_high_thresh)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
+                            max_candidate = z[1];
                             max_candidate_time = nsamp;
                         }
                     } else { // Else, this could be a peak, check the window/timing based on previous rpeaks
                         if(nsamp >= rr_low_thresh && nsamp <= rr_high_thresh){ // Within expected RR interval, so good candidate
-                            std::cout << "Found peak candidate at sample " << nsamp-1 << " with MWI value " << mwi_buf[1] << std::endl;
-                            rp_det = raw_buf[BPF_DELAY + DERIV_DELAY + MWI_DELAY]; // Get the corresponding raw value for the detected peak
-                            rp_value = mwi_buf[1];
+                            std::cout << "Found peak cansdidate at sample " << nsamp-1 << " with z value " << z[1] << std::endl;
+                            rp_det = x[XFILT_DELAY + YFILT_DELAY + 1]; // Get the corresponding raw value for the detected peak
+                            rp_value = z[1];
                             RR_int = nsamp - rp_buf[0].peak_time; // Calculate RR interval to return
 
                             int avg_rr = 0;
