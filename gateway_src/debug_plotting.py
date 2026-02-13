@@ -53,13 +53,10 @@ class DebugWindow(QMainWindow):
         print("Writing debug data to file " + csv_filename)
         with open(csv_filename, 'w', newline='') as csvfile:
             csv_writer = csv.writer(csvfile, delimiter=',')
-            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
+            csv_writer.writerow(["PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
             # ECG will always be bigger, have a conditional to check if we ran out of PPG samples yet
-            for i in range(len(self.csv_buf_ecg)):
-                if i < len(self.csv_buf_950):
-                    csv_writer.writerow([self.timestamp_ecg[i], self.csv_buf_ecg[i], self.timestamp_ppg[i], self.csv_buf_950[i], self.csv_buf_810[i], self.csv_buf_670_770[i]])
-                else:
-                    csv_writer.writerow([self.timestamp_ecg[i], self.csv_buf_ecg[i]])
+            for i in range(len(self.csv_buf_950)):
+                    csv_writer.writerow( [self.timestamp_ppg[i], self.csv_buf_950[i], self.csv_buf_810[i], self.csv_buf_670_770[i]])
         print("Wrote data to file -> ", csv_filename)
 
             
