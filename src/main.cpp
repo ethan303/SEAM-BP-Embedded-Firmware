@@ -12,6 +12,7 @@
 #include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
 
+void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
 const char* ntpServer = "pool.ntp.org";
 
 uint8_t msg[SERIAL_LENGTH];
@@ -51,6 +52,44 @@ bool mqtt_reconnecting = false;
 int32_t wifi_cooldown_count = 0;
 int32_t mqtt_cooldown_count = 0;
 int32_t ble_cooldown_count = 0;
+
+// ECG
+volatile uint32_t fifo_size = 0;
+uint16_t ecg_fifo[ECG_LEN];
+volatile int32_t fifo_head = 0;
+volatile int32_t fifo_tail = 0;
+hw_timer_t* ecg_timer = NULL;
+
+// PPG 
+MAX86174* ppg_sensor;
+
+// ECG FIFO functions
+bool getSample(uint16_t& sample);
+void pushSample(uint16_t sample);
+
+// Connections
+void wifiInit();
+void mqttInit();
+void bleInit();
+void connMaintain();
+
+
+void timeSync();
+
+
+void IRAM_ATTR ecgTimerAcq();
+
+// RTOS tasks
+void task_process(void*);
+void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
+void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_ecg_acq(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
+
+ECG myECG;
+PPG myPPG1(0);          // 950nm
+PPG myPPG2(1);          // 810nm
+PPG myPPG3(2);          // 670/770nm
+ppg_sample raw_sample;
 uint32_t last_wake_time = 0;
 // BLE Definitions
 extern bool ble_connected;
@@ -505,7 +544,7 @@ void task_debug(void* param){
             ppg_debug_json["670/770nm"] = myPPG.wavelengths[2].lpfOutput[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -578,6 +617,40 @@ void gpio_init(){
     // Misc
 	pinMode(LED_BUILTIN, OUTPUT);
 	digitalWrite(LED_BUILTIN, LOW);
+}
+
+void PPG_begin() {
+    // Create MAX86174 object
+    ppg_sensor = new MAX86174(5,18);
+    ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp
+    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
+        Serial.println("PPG sensor not found.");
+        delay(500);
+    }
+    ppg_sensor->setup();
+    #if DEBUG == 1
+    Serial.println("PPG module initialized.");
+    #endif
+
+}
+
+void PPG_update() {
+    // check samples
+    // int wl = -1;
+    auto numNewSamples = ppg_sensor->check();
+
+    while (ppg_sensor->samples.empty() == false) {
+    // read samples
+    raw_sample = ppg_sensor->samples.front();
+    ppg_sensor->samples.pop_front(); 
+
+    float input = (float)(raw_sample.val);
+    switch(raw_sample.tag){
+            case MAX86174_TAG_MEAS1_PPG2: myPPG1.update(input);  break;  // 950nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: myPPG2.update(input);  break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS4_PPG2: myPPG3.update(input);  break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
+        }
+    }
 }
 
 void conn_maintain(){
