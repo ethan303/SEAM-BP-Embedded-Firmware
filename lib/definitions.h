@@ -1,4 +1,8 @@
-#define DEBUG 1
+#ifndef DEF_H
+#define DEF_H
+
+
+#define DEBUG 0
 #define SLEEP 0
 
 // Common I2C bus pins (for both sensors)
@@ -15,11 +19,11 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "ATT9ZCz63e"
-#define password "t883ps9wxyub"
+#define ssid "Casa de Willis"
+#define password ""
 
 // MQTT Credentials:
-#define broker_id "192.168.1.159"
+#define broker_id "192.168.30.122"
 #define broker_port 1883
 
 // Event group bits for event tasks
@@ -60,3 +64,19 @@
 #define HRV_CHAR_UUID       "6e400011-b5a3-f393-e0a9-e50e24dcca9e"
 #define BATTERY_SERVICE_UUID "180F"
 #define BATTERY_CHARACTERISTIC_UUID "2A19"  // Standard BLE UUID for battery level
+
+// BLE beacon manufacturing data: fixed 3-byte layout for mobile app.
+// App reads the full packet every advertisement; bytes are filled asynchronously
+#define BLE_MFG_DATA_LEN 3
+enum ble_packet_type {
+    BLE_ECG,   // HR + HRV (bytes 0, 1)
+    BLE_HK     // Battery (byte 2)
+};
+struct ble_packet {
+    enum ble_packet_type packet_type;
+    float hrv;
+    int32_t hr;
+    float battery_level;
+};
+
+#endif

@@ -59,7 +59,7 @@ struct ppg_wavelength {
 class PPG {
 public:
     // Constructor
-    PPG(int wl);
+    PPG();
     
     // Initialization
     static void begin();                    // initialize the PPG module
@@ -160,8 +160,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float history[72];                        // History buffer for HPF (raw input samples)
   float hpfHistory[72];                     // History buffer for LPF (HPF output samples)
   float hpfOutput[72];                      // High-pass filtered output buffer
-  float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
-  float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
 
 
   //struct ppg_wavelength ppg_wv[4];

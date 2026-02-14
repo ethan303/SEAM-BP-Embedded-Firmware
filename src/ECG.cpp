@@ -545,9 +545,15 @@ void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
     ECG_feature_packet.hrv = ECG_Features.hrv;
     ECG_feature_packet.rp_time = ECG_Features.r_peak_time;
 
+    // Send HR & HRV to BLE task for beacon manufacturing data
     if(ble_connected){
+        struct ble_packet p;
+        p.packet_type = BLE_ECG;
+        p.hr = (int32_t)(60000.0f / ECG_Features.rr_interval);
+        p.hrv = ECG_Features.hrv;
+        p.battery_level = 0.0f; // unused for BLE_ECG
         Serial.printf("PROCESSING: Sending features to BLE task...\n");
-        xQueueSend(bleQueue_h, &ble_feature_packet, 0);
+        xQueueSend(bleQueue_h, &p, 0);
     }
     
     feature_ready = true;

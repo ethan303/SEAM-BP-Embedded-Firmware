@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 #include "pt_bpf_200hz.h"
-#include "ecg_lpf_400hz.h"
+
 #include "ArduinoJson.h"
 #include "Sparkfun_ADS1219.h"
 #include "definitions.h"
@@ -31,12 +31,7 @@ struct ecg_feature_packet {
   uint64_t rp_time;
 };
 
-struct ble_packet {
-    float hrv;
-    int32_t hr;
-};
-
-struct ble_packet ble_feature_packet;
+// ble_packet / ble_packet_type live in definitions.h (shared with main for BLE queue)
 
 
     ECG(); // constructor with DRDY pin

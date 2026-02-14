@@ -62,6 +62,16 @@ hw_timer_t* ecg_timer = NULL;
 
 // PPG 
 MAX86174* ppg_sensor;
+ppg_sample raw_sample;
+bool meas1_ready = false;
+bool meas2_ready = false;
+bool meas3_ready = false;
+bool ppg_debug_ready = false;
+PPG ppg_950;
+PPG ppg_810;
+PPG ppg_670;
+uint64_t nsamp_ppg = 0;
+
 
 // ECG FIFO functions
 bool getSample(uint16_t& sample);
@@ -72,10 +82,7 @@ void wifiInit();
 void mqttInit();
 void bleInit();
 void connMaintain();
-
-
 void timeSync();
-
 
 void IRAM_ATTR ecgTimerAcq();
 
@@ -86,28 +93,14 @@ void task_debug(void*);         // Runs MQTT connection, acquisition and filteri
 void task_ecg_acq(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
 
 ECG myECG;
-PPG myPPG1(0);          // 950nm
-PPG myPPG2(1);          // 810nm
-PPG myPPG3(2);          // 670/770nm
-ppg_sample raw_sample;
-uint32_t last_wake_time = 0;
-// BLE Definitions
-extern bool ble_connected;
-NimBLEServer* ble_server = nullptr;
-NimBLECharacteristic* HrChar = nullptr;
-NimBLECharacteristic* HrvChar = nullptr;
-NimBLEAdvertising* advertising = nullptr;
-NimBLEService* battery_service = nullptr;
-NimBLEService* health_service = nullptr;
-NimBLECharacteristic* BattChar = nullptr;
-uint16_t curr_conn_handle;
 
-ECG myECG;
-PPG myPPG;
-enum ble_packet_type{
-    BLE_ECG,
-    BLE_HK
-};
+uint32_t last_wake_time = 0;
+
+// BLE Definitions (ble_packet_type, ble_packet in definitions.h)
+extern bool ble_connected;
+NimBLEAdvertising* advertising = nullptr;
+
+// Event Manager
 EventManager Manager; // Scheduler class object for maintaining low power and RTOS tasks
 struct event {
     eventType type;
@@ -118,21 +111,15 @@ struct event {
     uint32_t period_ms;
 };
 
-struct ble_packet {
-    enum ble_packet_type packet_type;
-    float hrv;
-    int32_t hr;
-    float battery_level;
-};
+
 
 Adafruit_MAX17048 battery_monitor;
 
-char debug_mode;
-char ppg_config;
 
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
 
 void gpio_init();
+void sensor_init();
 
 // Connections
 void ble_init();
@@ -143,9 +130,15 @@ void time_sync();
 void ecg_wakeup();
 void ecg_sleep();
 
+// PPG
+void ppg_begin();
+void ppg_update();
+
 // Interrupt handlers
 void IRAM_ATTR ecgRdyISR();
 void IRAM_ATTR ecgWakeISR();
+
+
 
 
 /*------- RTOS Tasks -------*/ 
@@ -176,23 +169,13 @@ void setup(){
     configTime((-5*3600), 0, ntpServer);
     gettimeofday(&(Manager.time), NULL);
 
-    // NEED A BLE SETUP MODE
-
 
     #if SLEEP
         esp_pm_configure(&pm_config); // Enable automatic light sleep
     #endif
     
-    Wire.begin(SDA, SCL, I2C_SPEED_FAST); // Use fast I2C speed for fast sampling
-    myPPG.begin();
-	myECG.begin();
-    if(!battery_monitor.begin()){
-        // Error, battery not connected
-        Serial.printf("SETUP: Battery not connected!\n");
-    } else {
-        Serial.printf("SETUP: Battery monitor online!\n");
-    }
-    Wire.setClock(I2C_SPEED_FAST); // Reset the speed if sensor drivers overrode them
+    sensor_init(); // Initialize ECG, PPG, and Battery monitor hardware & I2C bus
+    
 	
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
@@ -252,7 +235,7 @@ void setup(){
 void task_manager(void* param){
     int64_t time_next_event;
     EventBits_t xBits;
-    uint32_t TICKLESS_THRESHOLD_MS = 2000; // Threshold for when kernel puts device in light sleep
+    uint32_t TICKLESS_THRESHOLD_MS = 2000; // Threshold for when kernel puts device in light sleep?
     event requested_event;
     for(;;){
         Serial.printf("TASK MANAGER: Event wake up, Handling scheduled events...\n");
@@ -342,11 +325,13 @@ void task_process(void* param){
 void task_ble(void* param){
     EventBits_t xEventBits;
     struct ble_packet incoming_ble_packet;
-    bool ble_notify_status;
+    // Fixed 3-byte manufacturing data for beacon. Mobile app reads all 3 every scan.
+    // Filled asynchronously: BLE_ECG updates [0],[1]; BLE_HK updates [2].
+    uint8_t data_to_send[BLE_MFG_DATA_LEN] = { 0x00, 0x00, 0x00 };
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
-        Serial.printf("BLE TASK: Task awake, advertising and bonding with device...\n");
+        Serial.printf("BLE TASK: Task awake, advertising and receiving data packets...\n");
         advertising->start(); // Start advertising
         while(1){
             xEventBits = xEventGroupGetBits(sysEvent_h);
@@ -357,37 +342,29 @@ void task_ble(void* param){
                 Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
                 break;
             }
+            
             if(xQueueReceive(bleQueue_h, &incoming_ble_packet, 500)){
-                if(incoming_ble_packet.packet_type == BLE_ECG){
-                    Serial.printf("BLE TASK: Sending HR: %d and HRV: %.2f over BLE\n", incoming_ble_packet.hr, incoming_ble_packet.hrv);
-                    HrChar->setValue((uint8_t*)&incoming_ble_packet.hr, sizeof(incoming_ble_packet.hr));
-                    ble_notify_status = HrChar->notify();
-                    HrvChar->setValue((uint8_t*)&incoming_ble_packet.hrv, sizeof(incoming_ble_packet.hrv));
-                    ble_notify_status &= HrvChar->notify();
-                    if(!ble_notify_status){
-                        Serial.printf("BLE TASK: Unable to notify\n");
-                    } else {
-                        Serial.printf("BLE TASK: Notified ECG feature successfully\n");
-                    }
-                } else { // House keeping packet
-                    Serial.printf("BLE TASK: Sending battery level to mobile app\n");
-                    BattChar->setValue((uint8_t*)&incoming_ble_packet.battery_level, sizeof(incoming_ble_packet.battery_level));
-                    ble_notify_status = BattChar->notify();
-                    if(!ble_notify_status){
-                        Serial.printf("HOUSEKEEPING: BLE -> Unable to notify\n");
-                    } else {
-                        Serial.printf("HOUSEKEEPING: BLE -> Battery alert notified, disconnecting...\n");
-                    }
+                if(incoming_ble_packet.packet_type == BLE_ECG){ // HR and HRV (bytes 0, 1)
+                    Serial.printf("BLE TASK: Receiving ECG BLE packet...\n");
+                    // HR: 0–255 BPM (restrict to 0-255)
+                    int hr = (int)(incoming_ble_packet.hr);
+                    data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
+                    int hrv = (int)(incoming_ble_packet.hrv);
+                    data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv); // restrict to 0-255
+                } else { // BLE_HK: battery (byte 2)
+                    Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
+                    
+                    int bl = (int)(incoming_ble_packet.battery_level);
+                    data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
+                Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
+                advertising->setManufacturerData(data_to_send, BLE_MFG_DATA_LEN);
             }
+            // TODO: also encrypt data before sending for final production
         }
         
         // Stop advertising, close connection when processing task is done
-        if(ble_connected) {
-            Serial.printf("BLE TASK: Processing task complete, closing connection...\n");
-            ble_server->disconnect(curr_conn_handle);
-            ble_connected = false;
-        }
+        Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
         advertising->stop();
         xEventGroupClearBits(sysEvent_h, BLE_BIT);
     }
@@ -442,19 +419,11 @@ void task_housekeeping(void* param){
         }
         xSemaphoreGive(i2c_lock);
 
-        while(!ble_connected && ble_retry_count < 15){
-            Serial.printf("HOUSEKEEPING: BLE connection not established, waiting a bit longer for bond...\n");
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            ble_retry_count++;
-        }
 
-        if(ble_connected){ // Just send no matter what for now, for low battery only add && alert_battery
-            ble_hk_packet.battery_level = battery_level;
-            ble_hk_packet.packet_type = BLE_HK;
-            xQueueSend(bleQueue_h, &ble_hk_packet, 0); // Send to BLE task to transmit
-        } else {
-            Serial.printf("HOUSEKEEPING: BATTERY ALERT FAIL -> BLE not connected\n");
-        }
+        ble_hk_packet.battery_level = battery_level;
+        ble_hk_packet.packet_type = BLE_HK;
+        xQueueSend(bleQueue_h, &ble_hk_packet, 0); // Send to BLE task to transmit
+        
 
         while(WiFi.status() != WL_CONNECTED && wifi_retry_count < 5){
             Serial.printf("HOUSEKEEPING: WiFi connection not established, retrying...\n");
@@ -521,8 +490,6 @@ void task_debug(void* param){
             myECG.update(ecg_sample);
             if(myECG.pt_samp_ready){
                 myECG.pt_samp_ready = false;
-                JsonArray data_arr = ecg_debug_json.createNestedArray("ECG");
-                //Serial.printf("ECG Timestamp: %d\n",(float)myECG.nsamp_pt*(1/100));
                 ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_pt*(float)(1/200.0f)*1000.0f;
                 ecg_debug_json["ECG"] = myECG.pt_sample;
                 String ecg_data;
@@ -532,16 +499,16 @@ void task_debug(void* param){
         }   
 
         // Handle PPG
-        myPPG.update();
-        if(myPPG.ppg_debug_ready && mqtt_client.connected()){
+        ppg_update();
+        if(ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
-            myPPG.ppg_debug_ready = false; // Trigger false
+            ppg_debug_ready = false; // Trigger false
             //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
-            ppg_debug_json["PPG timestamp (ms)"] = (float)myPPG.nsamp_ppg*(1/100.0f)*1000.0f;
-            ppg_debug_json["950nm"] = myPPG.wavelengths[0].lpfOutput[0];
-            ppg_debug_json["810nm"] = myPPG.wavelengths[1].lpfOutput[0];
-            ppg_debug_json["670/770nm"] = myPPG.wavelengths[2].lpfOutput[0];
+            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+            ppg_debug_json["950nm"] = ppg_950.lpfOutput[0];
+            ppg_debug_json["810nm"] = ppg_810.lpfOutput[0];
+            ppg_debug_json["670/770nm"] = ppg_670.lpfOutput[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
              mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
@@ -551,42 +518,27 @@ void task_debug(void* param){
     } 
 }
 
-
+void sensor_init(){
+    Wire.begin(SDA, SCL, I2C_SPEED_FAST); // Use fast I2C speed for fast sampling
+    ppg_begin();
+	myECG.begin();
+    if(!battery_monitor.begin()){
+        // Error, battery not connected
+        Serial.printf("SETUP: Battery not connected!\n");
+    } else {
+        Serial.printf("SETUP: Battery monitor online!\n");
+    }
+    Wire.setClock(I2C_SPEED_FAST); // Reset the speed if sensor drivers overrode them
+}
 
 
 void ble_init(){
     Serial.printf("SETUP: Initializing BLE core...\n");
     NimBLEDevice::init("SEAM-BP Device");
-    ble_server = NimBLEDevice::createServer();
-    ble_server->setCallbacks(new SEAMBPServerCallbacks());
 
-    // Make battery service
-    battery_service = ble_server->createService("180F");
-    BattChar = battery_service->createCharacteristic(
-        "2A19",
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
-    );
-    BattChar->setValue("Testing value 1");
-    battery_service->start();
-
-    // Make HR/HRV service
-    health_service = ble_server->createService(SERVICE_UUID);
-    // Heart Rate characteristic (notify)
-    HrChar = health_service->createCharacteristic(
-        HR_CHAR_UUID,
-        NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ
-    );
-    // Heart Rate Variability characteristic (notify)
-    HrvChar = health_service->createCharacteristic(
-        HRV_CHAR_UUID,
-        NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ
-    );
-    health_service->start();
-
+    // Only set up advertising since we are using a beacon
     advertising = NimBLEDevice::getAdvertising();
     advertising->setName("SEAM-BP Device");
-    advertising->addServiceUUID(battery_service->getUUID());
-    advertising->addServiceUUID(SERVICE_UUID);
     advertising->enableScanResponse(true); // Disable since battery powered?
     advertising->setMinInterval(200);
     advertising->setMaxInterval(400);
@@ -619,10 +571,9 @@ void gpio_init(){
 	digitalWrite(LED_BUILTIN, LOW);
 }
 
-void PPG_begin() {
+void ppg_begin() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
-    ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp
     while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
         Serial.println("PPG sensor not found.");
         delay(500);
@@ -634,21 +585,19 @@ void PPG_begin() {
 
 }
 
-void PPG_update() {
+void ppg_update() {
     // check samples
-    // int wl = -1;
     auto numNewSamples = ppg_sensor->check();
 
     while (ppg_sensor->samples.empty() == false) {
-    // read samples
-    raw_sample = ppg_sensor->samples.front();
-    ppg_sensor->samples.pop_front(); 
-
-    float input = (float)(raw_sample.val);
-    switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG2: myPPG1.update(input);  break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS3_PPG2: myPPG2.update(input);  break;  // 810nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS4_PPG2: myPPG3.update(input);  break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
+        // read samples
+        raw_sample = ppg_sensor->samples.front();
+        ppg_sensor->samples.pop_front(); 
+        float input = (float)(raw_sample.val);
+        switch(raw_sample.tag){
+            case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS4_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
         }
     }
 }
