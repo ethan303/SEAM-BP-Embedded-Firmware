@@ -53,10 +53,22 @@ class DebugWindow(QMainWindow):
         print("Writing debug data to file " + csv_filename)
         with open(csv_filename, 'w', newline='') as csvfile:
             csv_writer = csv.writer(csvfile, delimiter=',')
-            csv_writer.writerow(["PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
-            # ECG will always be bigger, have a conditional to check if we ran out of PPG samples yet
-            for i in range(len(self.csv_buf_950)):
-                    csv_writer.writerow( [self.timestamp_ppg[i], self.csv_buf_950[i], self.csv_buf_810[i], self.csv_buf_670_770[i]])
+            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
+            # Align by index; use empty string when a stream has no sample at this index (keeps 6 columns per row)
+            n_ecg = len(self.csv_buf_ecg)
+            n_ppg = len(self.csv_buf_950)
+            n = max(n_ecg, n_ppg)
+            if n == 0:
+                print("No data to write")
+            for i in range(n):
+                ts_ecg = self.timestamp_ecg[i] if i < n_ecg else ""
+                ecg = self.csv_buf_ecg[i] if i < n_ecg else ""
+                ts_ppg = self.timestamp_ppg[i] if i < n_ppg else ""
+                p950 = self.csv_buf_950[i] if i < n_ppg else ""
+                p810 = self.csv_buf_810[i] if i < n_ppg else ""
+                p670 = self.csv_buf_670_770[i] if i < n_ppg else ""
+                csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670])
+            
         print("Wrote data to file -> ", csv_filename)
 
             
@@ -162,7 +174,7 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "192.168.1.159"
+        self.broker = "192.168.30.122"
         self.port = 1883
         self.topic_ppg = "seambp/uah/debug_ppg"
         self.topic_ecg = "seambp/uah/debug_ecg"
@@ -183,8 +195,8 @@ class MqttThread(QThread): # QThread derived class
         print(f"Connected with result code {rc}")
         self.client.subscribe(self.topic_ppg)
         self.client.subscribe(self.topic_ecg)
-        print(f"Subcribed to topic: {self.topic_ppg}")
-        print(f"Subcribed to topic: {self.topic_ecg}")
+        print(f"Subscribed to topic: {self.topic_ppg}")
+        print(f"Subscribed to topic: {self.topic_ecg}")
 
     def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic

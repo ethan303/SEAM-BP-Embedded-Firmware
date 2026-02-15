@@ -2,8 +2,6 @@
 #define ECG_H
 
 #include <Arduino.h>
-#include "pt_bpf_200hz.h"
-
 #include "ArduinoJson.h"
 #include "Sparkfun_ADS1219.h"
 #include "definitions.h"
@@ -34,7 +32,7 @@ struct ecg_feature_packet {
 // ble_packet / ble_packet_type live in definitions.h (shared with main for BLE queue)
 
 
-    ECG(); // constructor with DRDY pin
+    ECG(); // constructor
     
     void begin(); // initialize the ECG module
     void update(int32_t); // update the ECG data
@@ -79,144 +77,113 @@ struct ecg_feature_packet {
 private:
     void baselineUpdate(); // update the baseline using a moving average filter
     void firFilter(); // apply FIR filter to the raw sample
-
-
-    // Pan-Tompkins algorithm functions
-    float panTompkinsDerivative(); // 5-point derivative filter
-    void ptFiltering();
     void sendSerialECG(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
-    void detectRPeak(); // detect R-peaks using Pan-Tompkins algorithm
-    void extractFeatures(uint32_t, int);
+
+    // New R-peak algorithm
+    void rpeakFilter();       // IIR LPF + MWI filter chain (runs at 200 Hz on pt_sample)
+    int32_t detectRPeak();    // R-peak state machine, returns RR interval in samples (0 = no peak)
+    void extractFeatures(uint32_t raw_peak_offset, int rr_int);
     void updateHRV(int32_t rr); // input is rr in ms
 
-    // Debug features function (dumps full windwo with extracted features marked)
+    // Debug features function (dumps full window with extracted features marked)
     void printDebugFeatures(int32_t, int32_t, int32_t, int32_t);
 
-    
-
+    uint8_t msg[SERIAL_LENGTH];
 
 
 // ---------- Sampling / timing ----------
 
     volatile uint32_t nsamp = 0;
 
-    const uint16_t fs = FS; // Sampling frequency in Hz
+    const uint16_t fs = FS; // Sampling frequency in Hz (1000)
     const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
-    const uint16_t numCoefficients_BPF = 76; // Number of FIR filter coefficients
- 
-    
-    uint8_t msg[SERIAL_LENGTH];
 
-// ---------- Raw / filtered signals ----------
-  float raw_buf[HF_LPF_L]; // History buffer for FIR filter
+// ---------- Raw / filtered signals (1 kHz domain) ----------
+  float raw_buf[HF_LPF_L]; // History buffer for FIR anti-alias LPF
   float ecg_hf_lpf_buf[HF_LPF_L];
   float ecg_data_buf[HF_LPF_L];
   uint8_t ds_count = 0;
   int64_t ds_sum = 0;
-  
 
 
-// ---------- Baseline ----------
+// ---------- Baseline (1 kHz domain) ----------
   float baseline; // Baseline value
   float sumBaseline = 0; // Sum for moving average
   const uint16_t baselineWindow = 256; // Window size for moving average
   uint16_t baselineCount = 0; // Count of samples for moving average
 
 
-// --------- Window ----------
-static const uint16_t WINDOW_SIZE = 500; // Size of the sliding window
-static const uint16_t PRE_PEAK = 125; // Samples before the peak
-static const uint16_t POST_PEAK = 124; // Samples after the peak
-
-float windowBuffer[WINDOW_SIZE]; // Circular buffer for the sliding window
-uint16_t windowIndex = 0; // Current index in the circular buffer
-bool windowSend = false; // Flag to indicate if window is ready to send
-float peakWindow[WINDOW_SIZE]; // Output window around detected peak
-volatile bool capturingWindow = false; // Flag to pause writes during window capture
-int32_t windowPT[WINDOW_SIZE];
-uint32_t PTIndex = 0;
+// ---------- 200 Hz Window for Feature Extraction ----------
+  static const uint16_t WINDOW_SIZE = 500; // Circular buffer size for raw 200 Hz samples
+  int32_t windowPT[WINDOW_SIZE]; // Circular buffer of raw decimated 200 Hz signal
+  uint32_t PTIndex = 0;
 
 
-// For HRV:
-int32_t hrv_buf[HRV_WIN]; // Keep larger history here
-uint32_t hrv_idx = 0;
-uint8_t hrv_count = 0;
+// ---------- HRV ----------
+  int32_t hrv_buf[HRV_WIN]; // Keep larger history here
+  uint32_t hrv_idx = 0;
+  uint8_t hrv_count = 0;
 
 
-// ---------- Pan-Tompkins QRS Detection ----------
-// Pan-Tompkins algorithm buffers & variables
-enum peak_detect_state {INIT, LEARNING_P1, SEARCH_PEAK, PEAK_TRACKING, REFRACTORY, SEARCH_BACK};
-enum peak_detect_state peak_state;
-int32_t ecg_bpf_buf[BPF_SIZE];              // Bandpass filtered signal buffer (current + 2 previous)
-int32_t pt_input_buf[BPF_SIZE]; // For input of raw 200Hz
-float deriv_buf[DERIVATIVE_HISTORY];  // Derivative filter history buffer
-float curr_deriv;
+// ====================================================================
+//  New R-peak Detection Algorithm (replaces old Pan-Tompkins chain)
+//  Ported from misc/ecg_misc/ecg_r_peak.cpp offline reference
+// ====================================================================
 
-float ecg_sq_buf[SQUARED_SIZE];
-uint32_t squaredIndex = 0;
+  // --- Constants (all at FS_PT = 200 Hz) ---
+  static const int RP_XFILT_LEN  = 25;   // raw sample history for IIR LPF
+  static const int RP_YFILT_LEN  = 50;   // LPF output history (MWI uses y[16], y[17], y[32])
+  static const int RP_ZFILT_LEN  = 2;    // MWI/BPF output (z[0], z[1] for slope)
+  static const int RP_LENGTH     = 5;    // detected-peak ring buffer length
+  static const int RP_Z_TO_Y_DELAY = 16;
+  static const int RP_Y_TO_X_DELAY = 3;
+  static const int RP_RAW_PEAK_INDEX = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1;
+  static const int RP_PIPELINE_DELAY = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1; // 20 samples
+  static const int32_t RP_RR_MIN_SAMPLES = (int32_t)(0.35 * FS_PT); // ~70 (max ~171 bpm)
+  static const int32_t RP_RR_MAX_SAMPLES = (int32_t)(1.50 * FS_PT); // ~300 (min ~40 bpm)
 
-float mwi_buf[MWI_WINDOW_SIZE]; // Moving window integration buffer
-uint16_t mwi_index = 0;       // Index for circular MWI buffer
-float mwi_sum = 0;            // Sum for MWI (for efficiency)
-int32_t curr_integrated;
+  // --- Filter buffers ---
+  int32_t rp_x[RP_XFILT_LEN];  // raw 200 Hz history
+  int32_t rp_y[RP_YFILT_LEN];  // IIR LPF output
+  int32_t rp_z[RP_ZFILT_LEN];  // MWI/BPF output
 
-int refined_peak_index; // Index of peak relative to nsamp_pt
-int ml_peak_index;
+  // --- State machine ---
+  enum rpeak_state_t { RP_INIT, RP_LEARNING, RP_SEARCH_PEAK };
+  rpeak_state_t rpeak_state = RP_INIT;
 
-int32_t marked;
+  // --- Slope detection ---
+  bool rp_NewSlopeRise = false;
+  bool rp_OldSlopeRise = false;
 
-// Pan-Tompkins state variables
-bool heartbeat = false;
-bool i_detected = false;
+  // --- INIT state vars ---
+  int32_t rp_max_sample = 0;
+  int64_t rp_avg_sample = 0;
+  int32_t rp_initial_threshold = 0;
 
-// Adaptive thresholds
-float signal_peak = 0;
-float noise_peak = 0;
-float threshold_i1 = 0;
-float threshold_i2 = 0;
-float threshold_f1 = 0;
-float threshold_f2 = 0;
-float max_int = 0;
-float max_bpf = 0;
-float spki = 0;
-float npki = 0;
-float spkf = 0;
-float npkf = 0;
-int wait_counter = 0;
-bool refrac_period = false;
-int num_rr = 0;
+  // --- Peak / RR tracking ---
+  struct rp_peak_t {
+      int32_t peak_val;
+      uint32_t peak_time;
+  };
+  rp_peak_t rp_buf[RP_LENGTH];
+  int32_t rp_rr_ints[RP_LENGTH];
+  uint32_t rp_num_init_peaks = 0;
+  uint32_t rp_num_false_peaks = 0;
+  int64_t  rp_noise_estimate = 0;
 
+  // --- Adaptive thresholds ---
+  int32_t  rp_npkf = 0;      // noise peak factor
+  int32_t  rp_spkf = 0;      // signal peak factor
+  int32_t  rp_peakf = 0;     // detection threshold = npkf + 0.5*(spkf-npkf)
+  uint32_t rp_rr_low  = 0;   // sample index: start of expected next-peak window
+  uint32_t rp_rr_high = 0;   // sample index: end of expected next-peak window
+  uint32_t rp_rr_missed = 0; // sample index: missed-beat threshold
 
-// Peak detection
-bool peak_found = false;
-uint32_t peak_index = 0;
-float peak_value = 0;
-float prev_integrated = 0;  // Track previous integrated value to detect peak completion
-uint32_t last_rr_index = 0;
-float missed_peak_value = 0;
-int missed_peak_index = 0;
-float prev_slope = 0; // Slope tracking for T wave supression in SOFT refractory
-
-int32_t sum_pt = 0;
-uint16_t pt_count = 0;
-
-
-JsonDocument feature_doc;
-JsonDocument ml_data;
-
-
-
-// RR interval history
-float rr_intervals_recent[8];
-float rr_intervals_nom[8];
-uint8_t rr_index = 0;
-uint8_t rr_count_nom = 0;
-uint8_t rr_count_recent = 0;
-float avg_rr_nom = INITIAL_AVG;
-float avg_rr_recent = INITIAL_AVG;
-
-int missed_counter = 0;
-
+  // --- SEARCH_PEAK vars ---
+  int32_t  rp_value = 0;
+  int32_t  rp_max_candidate = -99999;
+  uint32_t rp_max_candidate_time = 0;
+  int32_t  rp_det = 0;
 
 };
 #endif
