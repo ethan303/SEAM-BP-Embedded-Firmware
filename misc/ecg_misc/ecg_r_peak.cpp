@@ -5,7 +5,7 @@
 
 #define FS 200
 #define MWI_LENGTH 30
-#define XFILT_LEN 25
+#define XFILT_LEN 200
 #define YFILT_LEN 50
 #define ZFILT_LEN 2
 #define RP_LENGTH 5
@@ -64,6 +64,7 @@ uint64_t max_candidate_time;
 int rp_det;
 
 int detectRPeak();
+void extract_features(int32_t, int32_t);
 void update(int32_t);
 void filter(int32_t);
 void write_samples(int, int32_t, int32_t, int32_t, int);
@@ -73,6 +74,14 @@ int main_rr;
 uint64_t nsamp = 0;
 int32_t file_sample;
 
+struct ecg_features {
+    uint32_t rr_interval;
+    uint32_t r_peak_amplitude;
+    uint32_t baseline_amplitude;
+    uint32_t heart_rate;
+    uint32_t heart_rate_variability;
+};
+struct ecg_features feature_data;
 
 // Large buffers: store every sample's filter output and TRUE peak spikes (raw-aligned)
 int32_t x_buf[BUF_SIZE];
@@ -97,7 +106,7 @@ int64_t sum_baseline = 0; // sum for current block only
 bool baseline_unstable = false;
 
 int main(){ // Driver function
-    std::ifstream data_file("peak_detector_data.csv");
+    std::ifstream data_file("peak_detector_data_good.csv");
 
     if(!data_file.is_open()){
         std::cerr << "Error opening data file!" << std::endl;
@@ -173,15 +182,6 @@ void update_baseline(void) {
 
             int32_t bl_diff = bl - bl_prev;
 
-            // NEW -> TODO: study new code below, make sure it's correct
-            int64_t bl_diff_sq = (int64_t)bl_diff * (int64_t)bl_diff;  // cast BEFORE multiply to avoid int32 overflow
-            // Update stability flag
-            baseline_unstable = (bl_prev != 0) && (bl_diff_sq > BASELINE_UNSTABLE_THRESH);
-            if (baseline_unstable) {
-                std::cout << "  [BASELINE] UNSTABLE: bl=" << bl << " bl_prev=" << bl_prev
-                          << " diff=" << bl_diff << " diff^2=" << bl_diff_sq << std::endl;
-            }
-
             // Write to the big buffer for the entire baseline window
             uint64_t start = (nsamp >= (uint64_t)BASELINE_WINDOW) ? (nsamp - BASELINE_WINDOW) : 0;
             uint64_t end = nsamp;
@@ -191,7 +191,7 @@ void update_baseline(void) {
             
             // Write derivative^2 to buffer for plotting
             for (uint64_t i = start; i < end; i++)
-                baseline_derivative_buf[i] = bl_diff_sq;
+                baseline_derivative_buf[i] = abs(bl_diff);
             n_baseline = 0;
             sum_baseline = 0;
             bl_prev = bl;
@@ -240,8 +240,21 @@ void update(int32_t incoming_sample){ // Feed in one sample at a time
     }
 }
 
+void extract_features(int32_t rr_int, int32_t true_peak_index){
+    // Features to extract:
+    /*
+    - RR Interval (ms)
+    - R-Peak Amplitude
+    - J-Point Amplitude
+    - Heart Rate (bpm)
+    - Heart Rate Variability (ms)
+    */
+    feature_data.rr_interval = (FS / rr_int) * 1000; // Incoming RR int is in samples, convert to ms
+    feature_data.heart_rate = 60000 / feature_data.rr_interval;
+    for(int i = 0; i < );
 
-int detectRPeak() {
+}
+int detectRPeak(){
 // Robust peak detection state machine
     int RR_int = 0; // Set to 0, will return this if no peak detected, otherwise will return RR interval in samples
     switch(peak_state){
@@ -306,7 +319,6 @@ int detectRPeak() {
                         avg_rr += rr_ints[i];
                     }
                     temp += rp_buf[n_peaks-1].peak_val; // Add last peak val (edge case)
-                    // avg_rr now has sum of n_intervals valid intervals — do NOT add rr_ints[n_peaks-1] (uncomputed)
                     avg_rr /= n_intervals; // Average RR interval over n_intervals
 
                     npkf = noise_estimate/num_false_peaks;  // Use actual count (no cap here since not indexed)
@@ -363,7 +375,7 @@ int detectRPeak() {
                 rr_ints[0] = rp_buf[0].peak_time - rp_buf[1].peak_time;
                 RR_int = rr_ints[0];
                 last_detected_peak_raw_index = (int64_t)max_candidate_time - PIPELINE_DELAY_SAMPLES;  // TRUE peak in raw signal
-                //std::cout << "Max candidate: " << max_candidate << " at time (nsamp): " << max_candidate_time << std::endl;
+
 
                 int avg_rr = 0;
                 int avg_rr_val = 0;
@@ -380,6 +392,8 @@ int detectRPeak() {
                 rr_missed_thresh = rp_buf[0].peak_time + (uint64_t)(1.6 * avg_rr);
                 spkf = 0.125*avg_rr_val + 0.875*spkf;
                 peakf = npkf + (spkf-npkf)*0.5f;
+
+                extract_features();
 
                 std::cout << "  [MISSED] RR_int(inflated): " << rr_ints[0] << " samples (" << ((float)rr_ints[0]*1000.0f/FS) << " ms)"
                           << " | avg_rr(excl [0]): " << avg_rr << " (" << ((float)avg_rr*1000.0f/FS) << " ms, " << (60.0*FS/(float)avg_rr) << " BPM)" << std::endl;
@@ -415,6 +429,7 @@ int detectRPeak() {
                             int avg_rr = 0;
                             for(int i=RP_LENGTH-1; i > 0; i--){ // Shift RR intervals
                                 rr_ints[i] = rr_ints[i-1];
+
                             }
                             rr_ints[0] = RR_int;
                             for(int i = 0; i < RP_LENGTH; i++){
@@ -439,6 +454,9 @@ int detectRPeak() {
                             // Clear max candidate for next round
                             max_candidate = -99999;
                             max_candidate_time = 0;
+
+                            // Finally, extract features
+                            extract_features();
 
                             std::cout << "  [PEAK] RR_int: " << RR_int << " samples (" << ((float)RR_int*1000.0f/FS) << " ms, " << (60.0*FS/(float)RR_int) << " BPM)"
                                       << " | avg_rr: " << avg_rr << " (" << ((float)avg_rr*1000.0f/FS) << " ms, " << (60.0*FS/(float)avg_rr) << " BPM)" << std::endl;

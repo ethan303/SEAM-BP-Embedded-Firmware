@@ -493,27 +493,29 @@ void task_debug(void* param){
                 ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_pt*(float)(1/200.0f)*1000.0f;
                 ecg_debug_json["ECG"] = myECG.pt_sample;
                 String ecg_data;
+                Serial.printf("Sending ECG to MQTT\n");
                 serializeJson(ecg_debug_json, ecg_data);
                 mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
             }
         }   
 
         // Handle PPG
-        ppg_update();
-        if(ppg_debug_ready && mqtt_client.connected()){
-            // Assemble JSON and send
-            // Current values in timeslot 0 for LPF output should be it
-            ppg_debug_ready = false; // Trigger false
-            //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
-            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-            ppg_debug_json["950nm"] = ppg_950.lpfOutput[0];
-            ppg_debug_json["810nm"] = ppg_810.lpfOutput[0];
-            ppg_debug_json["670/770nm"] = ppg_670.lpfOutput[0];
-            String d_data;
-            serializeJson(ppg_debug_json, d_data);
-             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
-        }
-        //Serial.printf("Total time for task: %d\n", millis() - start_time);
+        // ppg_update();
+        // if(ppg_debug_ready && mqtt_client.connected()){
+        //     // Assemble JSON and send
+        //     // Current values in timeslot 0 for LPF output should be it
+        //     ppg_debug_ready = false; // Trigger false
+        //     //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
+        //     ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+        //     ppg_debug_json["950nm"] = ppg_950.lpfOutput[0];
+        //     ppg_debug_json["810nm"] = ppg_810.lpfOutput[0];
+        //     ppg_debug_json["670/770nm"] = ppg_670.lpfOutput[0];
+        //     String d_data;
+        //     serializeJson(ppg_debug_json, d_data);
+        //     Serial.printf("Sending PPG to MQTT\n");
+        //     mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+        // }
+        // //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
 }
@@ -574,7 +576,7 @@ void gpio_init(){
 void ppg_begin() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
-    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
+    if(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
         Serial.println("PPG sensor not found.");
         delay(500);
     }
@@ -587,8 +589,9 @@ void ppg_begin() {
 
 void ppg_update() {
     // check samples
+    xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     auto numNewSamples = ppg_sensor->check();
-
+    xSemaphoreGive(i2c_lock);
     while (ppg_sensor->samples.empty() == false) {
         // read samples
         raw_sample = ppg_sensor->samples.front();
@@ -596,8 +599,16 @@ void ppg_update() {
         float input = (float)(raw_sample.val);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS3_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS4_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
+        }
+        if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
+            Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
+            ppg_debug_ready = true;
+            meas1_ready = false;
+            meas2_ready = false;
+            meas3_ready = false;
+            nsamp_ppg++;
         }
     }
 }
