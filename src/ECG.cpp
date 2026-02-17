@@ -8,21 +8,7 @@ extern bool ble_connected;
 extern QueueHandle_t bleQueue_h;
 
 ECG::ECG() {
-    // Initialize Pan-Tompkins buffers
-    for(int i = 0; i < BPF_SIZE; i++) { // Should be same size
-        ecg_bpf_buf[i] = 0;
-        ecg_sq_buf[i] = 0;
-    }
-    for(int i = 0; i < DERIVATIVE_HISTORY; i++) {
-        deriv_buf[i] = 0;
-    }
-    for(int i = 0; i < MWI_WINDOW_SIZE; i++) {
-        mwi_buf[i] = 0;
-    }
-    for(int i = 0; i < 8; i++) {
-        rr_intervals_recent[i] = 0;
-        rr_intervals_nom[i] = 0;
-    }
+    
 }
 
 
@@ -46,82 +32,31 @@ void ECG::begin() {
 
 void ECG::update(int32_t incoming_sample) {
    
-    rawSample = incoming_sample;
-
+    raw_sample = incoming_sample;
     nsamp++;
-    baselineUpdate();
-    firFilter();
+    firFilter(raw_sample); // LPF for 1kHz oversampled data
     ds_count++;
     if(ds_count >= 5){ // Decimation to 200Hz after LPF
-        pt_samp_ready = true; // -> for debugging purposes, for synchronizing sending PT samples over MQTT
+        ds_samp_ready = true; // -> for debugging purposes, for synchronizing sending PT samples over MQTT
         ds_count = 0; // Reset count
-        pt_sample = (int32_t)ecg_hf_lpf_buf[0];
-        nsamp_pt++;
-        //sendSerialECG(0, 0, 0, pt_sample);
-        // ptFiltering();
-        // detectRPeak();
-        
+        ds_sample = (int32_t)ecg_hf_lpf_buf[0];
+        nsamp_ds++;
+        rpeak_filter(ds_sample);
+        if(nsamp_ds >= FS_L){ // Only run peak detector after 1s to let filters settle
+            detect_rpeak();
+            update_baseline();
+        }  
     }
 }
 
-void ECG::ptFiltering(){
-    // Implement BPF here (HF filtering shifts raw sample)
-   
-    for(int i=BPF_SIZE-1; i>0; i--){ // Shift buffer
-        ecg_bpf_buf[i] = ecg_bpf_buf[i - 1];
-        pt_input_buf[i] = pt_input_buf[i - 1];
-    }
-    pt_input_buf[0] = pt_sample; // Put new sample into input buffer
-
-    float tempsum = 0;
-    for(int i=0; i<BPF_SIZE; i++){
-        tempsum += PT_BPF[i] * pt_input_buf[i]; // pt sample is downsamp_200led to 200Hz
-    }
-    ecg_bpf_buf[0] = tempsum;
-    //Serial.printf("ECG BPF BUF value: %d\n", ecg_bpf_buf[0]);
-
-    // Derivative filter call (2)
-    curr_deriv = panTompkinsDerivative();
-    
-    // Square derivative (3) - Circular buffer
-    float squared = curr_deriv * curr_deriv;
-    ecg_sq_buf[squaredIndex] =  squared;
-    squaredIndex = (squaredIndex + 1) % SQUARED_SIZE;
-
-    // Moving Window Integration (4)
-    mwi_sum -= mwi_buf[mwi_index];
-    mwi_buf[mwi_index] = squared;
-    mwi_sum += squared;
-    mwi_index = (mwi_index + 1) % MWI_WINDOW_SIZE;
-    curr_integrated =  mwi_sum / MWI_WINDOW_SIZE;
-
-    // Store in windowed buffer for feature extraction (~ 1s)
-    windowBuffer[windowIndex] = ecg_bpf_buf[0]; // Put BPF in window for now
-    windowIndex = (windowIndex + 1) % WINDOW_SIZE;
-
-    windowPT[PTIndex] = pt_sample; // Raw downsampled 200Hz signal
-    PTIndex = (PTIndex + 1) % WINDOW_SIZE;
-}
-
-
-void ECG::baselineUpdate() {
-    sumBaseline += float(rawSample);
-    baselineCount++;
-    if (baselineCount >= baselineWindow) {
-        baseline = sumBaseline / baselineWindow;
-        sumBaseline = 0;
-        baselineCount = 0;
-    }
-}
-
-void ECG::firFilter() {
+void ECG::firFilter(int32_t samp) {
     // shift raw history buffer
     // numCoefficients_BPF == numCoefficients_LPF
     for (int i = HF_LPF_L - 1; i > 0; i--) {
         raw_buf[i] = raw_buf[i - 1];
         ecg_hf_lpf_buf[i] = ecg_hf_lpf_buf[i - 1];
     }
-    raw_buf[0] = rawSample - baseline;
+    raw_buf[0] = samp;
 
     // Convolution
     float tempsum = 0;
@@ -132,434 +67,277 @@ void ECG::firFilter() {
 
 }
 
-
-// Pan-Tompkins: 5-point derivative filter
-float ECG::panTompkinsDerivative() {
-    // Shift derivative buffer
-    for (int i = DERIVATIVE_HISTORY - 1; i > 0; i--) {
-        deriv_buf[i] = deriv_buf[i - 1];
+void ECG::rpeak_filter(int32_t raw_sample){
+    // 1.) Shift all buffers first
+	double temp; 
+    for(int i = RP_XFILT_LEN - 1; i > 0; i--) 
+        rp_x[i] = rp_x[i-1];
+    for(int i = RP_YFILT_LEN - 1; i > 0; i--) 
+        rp_y[i] = rp_y[i-1];
+    for(int i = RP_ZFILT_LEN - 1; i > 0; i--){
+        rp_z[i] = rp_z[i-1];
     }
-    deriv_buf[0] = ecg_bpf_buf[0];
-    
-    // Calculate 5-point derivative (causal version)
-    float deriv = (-deriv_buf[4] - 2.0f * deriv_buf[3] + 2.0f * deriv_buf[1] + deriv_buf[0]) / (8.0f);
-    return deriv;
+
+    rp_x[0] = raw_sample;
+    temp = 1.3073*rp_y[1]-.49184*rp_y[2]+.046133*rp_x[0]+.092265*rp_x[1]+.046133*rp_x[2];
+	if (temp > 0)
+		temp+=0.5;
+	else
+		temp-=0.5;
+
+    rp_y[0] = (int) temp; 
+
+	rp_z[0]=rp_z[1]-(rp_y[0]>>5)+rp_y[16]-rp_y[17]+(rp_y[32]>>5);
 }
 
 
+void ECG::update_baseline() {
+    // Windowed baseline: non-overlapping 50-sample blocks. One mean per block -> step plot.
+    // A step/jump between blocks = baseline shift -> hint that data may be bad (hands shifting, touch on/off).
+    // Use LPF output y[0] (not BPF z[0]) so baseline tracks DC/low-frequency level.
+    static int32_t bl_prev = 0; // For derivative calculation
+    int32_t cur = rp_y[0];
+    if (n_baseline < BASELINE_WINDOW) {
+        sum_baseline += cur;
+        n_baseline++;
+        if (n_baseline == BASELINE_WINDOW) {
+            // Block complete: one baseline value for this whole block (step; jumps = baseline shift)
+            int32_t bl = (int32_t)(sum_baseline / BASELINE_WINDOW);
+            int32_t bl_diff = bl - bl_prev;
+            n_baseline = 0;
+            sum_baseline = 0;
+            bl_prev = bl;
+        }
+    }
+}
 
-void ECG::detectRPeak() {
-// Robust peak detection state machine
-    switch(peak_state){
+
+int32_t ECG::detect_rpeak() {
+    // Robust peak detection state machine
+    int RR_int = 0; // Set default to 0
+    switch(rpeak_state){
         // Precondition that buffers and filters are intialized
         case INIT:
-            // This state is to allow initial filter fill not to skew thresholds in learning phase
-            if(nsamp_pt < 500){
-                // LET EVERYTHING STABILIZE
-                if(nsamp_pt == 0){
-                    Serial.printf("Initializing system...\n");
-                }
-            } else {
-                peak_state = LEARNING_P1;
-                nsamp = 0;
+            /*  INIT STATE
+                Takes 3s to calculate initial threshold for learning phase
+            */
+            if(rp_z[0] > rp_max_sample){ // Just finding max val here
+                rp_max_sample = rp_z[0];
+            }
+            rp_avg_sample += rp_z[0]; // Accumulate sum for avg calculation
+            if(nsamp_ds >= 4*FS_L){ // Finished running initial threshold phase (3s)
+                rp_avg_sample /= 3*FS_L; // Average
+                rp_initial_threshold = (rp_max_sample - rp_avg_sample)/2 + rp_avg_sample; 
+                rpeak_state = LEARNING;
             }
         break;
-        case LEARNING_P1:
-            // LEARNING PHASE 1 measure max values over 2s
-            
-            if(curr_integrated > max_int){
-                max_int = curr_integrated;
-            }
-            if(ecg_bpf_buf[0] > max_bpf){
-                max_bpf = ecg_bpf_buf[0];
-            }
-            if(nsamp >= INIT_SAMPLES){
-                // LEARNING PHASE 2 Initialize thresholds on first few samples
-                spki = 0.15f * max_int; // These are unsure values for 
-                npki = 0.5f * spki;
-                threshold_i1 = npki + 0.25f*(spki-npki);
-                threshold_i2 = threshold_i1*0.5; // Set noise threshold as half
-                spkf = 0.125f * max_bpf;
-                npkf = 0.5f * spkf;
-                threshold_f1 = npkf + 0.25f*(spkf-npkf);
-                threshold_f2 = threshold_f1*0.5;
 
-                Serial.printf("Using thresholds:\n");
-                Serial.printf("i1 = %.2f\n", threshold_i1);
-                Serial.printf("i2 = %.2f\n", threshold_i2);
-                Serial.printf("f1 = %.2f\n", threshold_f1);
-                Serial.printf("f2 = %.2f\n", threshold_f2);
-                Serial.printf("Learning phase complete, beginning search...\n");
+        case LEARNING:
+             /*  LEARNING STATE
+                Takes 2 more seconds to calculate other thresholds for learning phase
+            */
+            if(rp_z[0] > rp_z[1]){
+                // Have slope rise currently
+                NewSlopeRise = true;
+            } else {
+                NewSlopeRise = false;
+            }
+
+            if(OldSlopeRise && !NewSlopeRise){  // Detected falling now from last slope detected
+                if(rp_z[1] > rp_initial_threshold){ // Possible R-Peak detected? (1 samp in the past is peak in this case)
+                    for(int i = RP_LENGTH-1; i > 0; i--){
+                        rp_buf[i].peak_val = rp_buf[i-1].peak_val;
+                        rp_buf[i].peak_time = rp_buf[i-1].peak_time;
+                    }
+                    rp_buf[0].peak_val = rp_z[1];
+                    rp_buf[0].peak_time = nsamp_ds-1;
+                    rp_num_init_peaks++;
+                } else { // Didn't meet initial threshold, keep # of false peaks & running sum for noise calculation
+                    rp_noise_estimate += rp_z[1];
+                    rp_num_false_peaks++;
+                }
+            }
+            OldSlopeRise = NewSlopeRise;
+            if(nsamp_ds >= 5*FS_L + 4*FS_L){ // End of 2s period (we might shorten this for the bottle)
+                if(rp_num_init_peaks >= 1 && rp_num_false_peaks >= 1){ // Need div by 0 protection
+                    // Now calculate noise, signal and peak thresholds as well as rr thresholds
+                    // IMPORTANT: WE WILL HAVE N-1 RR INTERVALS, NOT N
+                    int temp = 0;
+                    int avg_rr = 0;
+                    uint32_t n_peaks = (rp_num_init_peaks > RP_LENGTH) ? RP_LENGTH : rp_num_init_peaks; // Cap peaks to RP_LENGTH if needed here
+                    uint32_t n_intervals = n_peaks - 1; // Number of RR intervals = peaks - 1
+                    for(int i = 0; i < (int)n_intervals; i++){
+                        rr_ints[i] = rp_buf[i].peak_time - rp_buf[i+1].peak_time;
+                        temp += rp_buf[i].peak_val;
+                        avg_rr += rr_ints[i];
+                    }
+                    temp += rp_buf[n_peaks-1].peak_val; // Add last peak val (edge case)
+                    avg_rr /= n_intervals; // Average RR interval over n_intervals
+
+                    npkf = rp_noise_estimate/rp_num_false_peaks;  // Use actual count (no cap here since not indexed)
+                    spkf = temp/n_peaks;                    // Use capped count (only that many in rp_buf)
+                    peakf = npkf + (spkf-npkf) * 0.5f;
+                    rr_low = rp_buf[0].peak_time + 0.7f*avg_rr;
+                    rr_high = rp_buf[0].peak_time + 1.3f*avg_rr;
+                    rr_missed = rp_buf[0].peak_time + 1.6f*avg_rr;
+                } else {
+                    // No peaks or false peaks, use safe defaults here!
+                    npkf = (rp_noise_estimate > 0 && rp_num_false_peaks > 0) ? (rp_noise_estimate/rp_num_false_peaks) : 0;
+                    spkf = rp_initial_threshold;
+                    peakf = npkf + (spkf-npkf) * 0.5f;
+                    rr_low = nsamp_ds + (uint64_t)(0.7*FS_L);
+                    rr_high = nsamp_ds + (uint64_t)(1.3*FS_L);
+                    rr_missed = nsamp_ds + (uint64_t)(1.6*FS_L);
+                }
+                rpeak_state = SEARCH_PEAK;
+            }
+        break;
         
-                peak_state = SEARCH_PEAK;
-            }
-            break;
-
         case SEARCH_PEAK:
-            //First, check if you missed a peak
-            if((nsamp_pt - last_rr_index) > 1.66*avg_rr_nom && num_rr >= 2){ // Where avg_rr_int is avg samples of rr_int
-                peak_state = SEARCH_BACK;
-                //Serial.printf("Missed peak!, entering searchback\n");
-                // If missed too many times, just relearn.
-                if(missed_counter >= 3){
-                    missed_counter = 0;
-                    peak_state = SEARCH_PEAK;
-                }
-                break;
-            } 
-
-            // If I didn't miss a peak, proceed search
-            i_detected = (curr_integrated > threshold_i1);
-            if(i_detected){
-                // Integration detected above threshold, so peak found
-                peak_value = curr_integrated;
-                peak_index = nsamp_pt;
-                peak_state = PEAK_TRACKING;
-                //Serial.printf("Found peak candidate from MWI\n");
+            /*
+                SEARCH_PEAK state
+            */
+            if(rp_z[0] > rp_z[1]){
+                NewSlopeRise = true;
             } else {
-                if(curr_integrated > missed_peak_value){
-                    missed_peak_value = curr_integrated; // Relative to MWI
-                    missed_peak_index = nsamp_pt;
-                }
+                NewSlopeRise = false;
             }
-        break;
 
-        case PEAK_TRACKING:
-        {
-            // Currently tracking a peak
-            static float peak_offset;
-            if(curr_integrated >= threshold_i1){
-                if(curr_integrated > peak_value){
-                    peak_value = curr_integrated;
-                    peak_index = nsamp_pt;
-                    //Serial.printf("Updating peak at index: %d\n", peak_index);
-                    //marked = 100;
+            // Check if we missed the beat yet (impossible physiologically)
+            if(nsamp >= rr_missed){
+                Serial.printf("[RPEAK] Missed peak! Searching back...\n");
+                for(int i = RP_LENGTH-1; i > 0; i--){
+                    rp_buf[i].peak_val = rp_buf[i-1].peak_val;
+                    rp_buf[i].peak_time = rp_buf[i-1].peak_time;
+                    rr_ints[i] = rr_ints[i-1];
                 }
-            } else {
-                // Done tracking peak, fell below threshold_i1
-                // Now validate peak against BPF to see if it is a QRS complex
-                // Offsets
-                int offset_max = nsamp_pt-peak_index;
-                int deriv_delay = (DERIVATIVE_HISTORY - 1) / 2;
-                int mwi_delay = (MWI_WINDOW_SIZE - 1) / 2;
-                int total_offset = (offset_max + mwi_delay + deriv_delay);
-                float curr_peak_bpf = ecg_bpf_buf[total_offset];
-                //Serial.printf("Total offset for BPF: %d\n", total_offset);
-                int search_window = 5; // search 5 samples each side
-                int max_bpf_index = total_offset;
-                //curr_peak should be max, but let's search around just to make sure
-                for(uint32_t i=total_offset-search_window; i<=(total_offset+search_window); i++){
-                    if(i>=0 && i<BPF_SIZE){ // ensure it's not out of bounds
-                        if(fabsf(curr_peak_bpf) < ecg_bpf_buf[i]){
-                            curr_peak_bpf = ecg_bpf_buf[i];
-                            max_bpf_index = i;
-                        }
-                    }
+                rp_buf[0].peak_val = rp_max_candidate; // Use the new (missed peak) candidate that we tracked through noise
+                rp_buf[0].peak_time = rp_max_candidate_time;
+                rr_ints[0] = rp_buf[0].peak_time - rp_buf[1].peak_time;
+                RR_int = rr_ints[0];
+                uint32_t missed_offset = nsamp_ds-rp_max_candidate_time;
+
+                int avg_rr = 0;
+                int avg_rr_val = 0;
+                for(int i = 1; i < RP_LENGTH; i++){
+                    avg_rr += rr_ints[i];
+                    avg_rr_val += rp_buf[i].peak_val;
                 }
-                //Serial.printf("Final bpf offset index: %d\n",  max_bpf_index);
-                if(fabsf(curr_peak_bpf) >= threshold_f1){
-                    // Second BPF buffer affirms QRS peak based on threshold
-                    refined_peak_index = (nsamp_pt-1) - max_bpf_index; // For rr calculation
-                    
-                    int total_offset_slope = (offset_max + (MWI_WINDOW_SIZE-1)/2);
-                    float curr_max_slope = ecg_sq_buf[total_offset_slope];
-                    int search_window_slope = 10;
-                    uint32_t curr_rr = refined_peak_index - last_rr_index;
-                    // Find current slope
-                    for(int i=total_offset_slope-search_window_slope; i<search_window_slope+total_offset_slope; i++){
-                        if(i>=0 && i<74){
-                            if(ecg_sq_buf[i] > curr_max_slope){
-                                curr_max_slope = ecg_sq_buf[i];
-                            }
-                        }
-                    }
-                    // Now use it in detection of rejection of T-wave
-                    if(curr_rr <= SOFT_RR_SAMPLES && curr_max_slope < 0.5*prev_slope){
-                        // This is a T-wave
-                        //Serial.printf("Beat rejected, detected as T-wave signal.\n");
-                        
-                        peak_state = SEARCH_PEAK;
-                        return;
-                    } else { // Else, cleared slope check OR not in potential T-wave period
-                        // This is a peak!
-                        num_rr++;
-                        // Serial.printf("Found peak! at index = %d\n", refined_peak_index);
-                        marked = 50;
-                        
-                        spki = 0.125*peak_value + 0.875*spki;
-                        spkf = 0.125*curr_peak_bpf + 0.875*spkf;
-                        threshold_i1 = npki + 0.25*(spki-npki);
-                        threshold_i2 = threshold_i1*0.5;
-                        threshold_f1 = npkf + 0.25*(spkf-npkf);
-                        threshold_f2 = threshold_f1*0.5;
-                        missed_peak_value = 0;
-                        missed_peak_index = 0;
-                        prev_slope = curr_max_slope;
-                        last_rr_index = refined_peak_index;
-
-                        // Serial.printf("Using new thresholds:\n");
-                        // Serial.printf("i1 = %.2f\n", threshold_i1);
-                        // Serial.printf("i2 = %.2f\n", threshold_i2);
-                        // Serial.printf("f1 = %.2f\n", threshold_f1);
-                        // Serial.printf("f2 = %.2f\n", threshold_f2);
-                        
-                        
-
-                            
-                        if(num_rr != 1){
-                            if(curr_rr < avg_rr_recent*1.66){ // Normal beat
-                                // Normal value, so put in recent normal buffer
-                                rr_intervals_recent[rr_count_recent % RR_BUF_SIZE] = curr_rr;
-                                int count = rr_count_recent < RR_BUF_SIZE ? rr_count_recent+1 : RR_BUF_SIZE;
-                                uint32_t rr_sum = 0;
-                                for(int i = 0; i < count; i++){
-                                    rr_sum += rr_intervals_recent[i];
-                                }
-                                avg_rr_recent = rr_sum / count; // Update average  
-                                rr_count_recent++;
-                            }
-                            // Store all (unconditional 8 previous beats) in nominal buffer
-                            rr_intervals_nom[rr_count_nom % RR_BUF_SIZE] = (float)curr_rr;
-                            int count = rr_count_nom < RR_BUF_SIZE ? rr_count_nom+1 : RR_BUF_SIZE;
-                            float rr_sum = 0;
-                            for(int i = 0; i < count; i++){
-                                rr_sum += rr_intervals_nom[i];
-                            }
-                            avg_rr_nom = rr_sum / count; // Update average
-                            rr_count_nom++;
-                            // Extract features here
-                            extractFeatures(max_bpf_index, curr_rr);
-                            // Now form JSONs
-                        
-                        }
-                        
-                        peak_state = REFRACTORY; // Wait period
-                    }
-                } else {
-                    // Else, failed BPF affirmation, so update noise
-                    // Serial.printf("Failed 2nd BPF threshold, not high enough to meet threshold: %.2f\n", threshold_f1);
-                    // Serial.printf("With BPF value: %.2f\n", curr_peak_bpf);
-                    npki = 0.125*peak_value + 0.875*npki;
-                    npkf = 0.125*abs(curr_peak_bpf) + 0.875*npkf;
-                    threshold_i1 = npki + 0.25*(spki-npki);
-                    threshold_i2 = threshold_i1*0.5;
-                    threshold_f1 = npkf + 0.25*(spkf-npkf);
-                    threshold_f2 = threshold_f1*0.5;
-
-                    // Also maintain a missed_peak_value just in case we need it
-                    if(peak_value > missed_peak_value){
-                        missed_peak_value = peak_value; // Relative to MWI
-                        missed_peak_index = peak_index;
-                        //Serial.printf("Updating missed peak value on failed BPF threshold: %.2f, at index: %d\n", missed_peak_value, missed_peak_index);
-                    }
-                    peak_state = SEARCH_PEAK;
-                }
+                avg_rr /= (RP_LENGTH - 1);    // 4 older intervals
+                avg_rr_val /= (RP_LENGTH - 1);
                 
-            }
-        }
-        break;
 
-        case REFRACTORY:
-        {
-            // Refractory wait (Not physiologically possible to have a 300 BPM...)
-            if(wait_counter < MIN_RR_SAMPLES){ // 40 samples at 200Hz = 200ms
-                wait_counter++;
-                return;
-            } else if(wait_counter == MIN_RR_SAMPLES){
-                // GO TO SEARCH PEAK STATE, done with wait period
-                wait_counter = 0;
-                peak_state = SEARCH_PEAK;
-            }
-        }
-        break;
+                rr_low = rp_buf[0].peak_time + (uint64_t)(0.7 * avg_rr);
+                rr_high = rp_buf[0].peak_time + (uint64_t)(1.3 * avg_rr);
+                rr_missed = rp_buf[0].peak_time + (uint64_t)(1.6 * avg_rr);
+                spkf = 0.125*avg_rr_val + 0.875*spkf;
+                peakf = npkf + (spkf-npkf)*0.5f;
 
-        case SEARCH_BACK:
-        {
-            // Case if we missed a beat
-            //Serial.printf("Missed peak value: %.2f\n", missed_peak_value);
-            missed_counter++;
-            if(missed_peak_value >= threshold_i2){ // Relaxed threshold
-                // We'll call this a peak
-                //Serial.printf("QRS confirmed by SEARCH_BACK, we missed potential sample\n");
-                // Update integration thresholds
-                spki = 0.25*missed_peak_value + 0.75*spki;
-                threshold_i1 = npki + 0.25*(spki-npki);
-                threshold_i2 = threshold_i1*0.5;
-                
-                
-                int offset_missed = nsamp_pt - missed_peak_index; // How much we back up to MWI peak value
-                if(offset_missed > WINDOW_SIZE * 0.8){ // Make sure it's in an acceptable range
-                    //Serial.printf("SEARCH_BACK: Offset too large, %d too old, clearing\n", offset_missed);
-                    missed_peak_value = 0;
-                    missed_peak_index = 0;
-                    peak_state = SEARCH_PEAK;
-                    return;
-                }
-                int deriv_delay = (DERIVATIVE_HISTORY - 1) / 2;
-                int mwi_delay = (MWI_WINDOW_SIZE - 1) / 2;
-                int total_missed_offset = (offset_missed + mwi_delay + deriv_delay); // How much we back up to get to BPF peak index
-                float curr_peak_missed_bpf = -__FLT_MAX__; // removing adding offset to buffer? Try only in window buffer
-                //Serial.printf("offset_missed (index for curr_peak_missed_bpf): %d\n", total_missed_offset);
-                // Missed offset above is typically larger than our filtered BPF buffer, so use window, larger buffer
-                int search_window_missed = 5;
-                int32_t max_bpf_missed_index = total_missed_offset;
-                for(uint32_t i = total_missed_offset-search_window_missed; i < total_missed_offset+search_window_missed && i < WINDOW_SIZE; i++) {
-                    int curr = (windowIndex - i - 1 + WINDOW_SIZE) % WINDOW_SIZE;
-                    if(windowBuffer[curr] > curr_peak_missed_bpf) {
-                        curr_peak_missed_bpf = windowBuffer[curr];
-                        max_bpf_missed_index = i;
-                    }
-                }
-                //Serial.printf("Current BPF filtered value & index (missed): %.2f, %d\n", curr_peak_missed_bpf, max_bpf_missed_index);
-                if(fabsf(curr_peak_missed_bpf) >= threshold_f2){
-                    // Cross check BPF value to see if above relaxed threshold
-                    // Confirmed peak!
-                    num_rr++;
-                    //Serial.printf("CONFIRMED MISSED PEAK!\n");
-                    int refined_missed_p_index = (nsamp_pt-1) - max_bpf_missed_index;
-                    int curr_missed_rr = refined_missed_p_index - last_rr_index;
-                    last_rr_index = refined_missed_p_index; // Update previous
-                    //Serial.printf("Current missed RR interval: %.2f BPM\n", (60.0f/((curr_missed_rr*5.0f)/1000.0f)));
+                extract_features(RR_int, RP_RAW_PEAK_INDEX + missed_offset);
 
-                    missed_peak_value = 0;
-                    missed_peak_index = 0; // maybe this is right?
-                    if(num_rr != 1){
-                        if(curr_missed_rr < avg_rr_recent*1.66){ // Normal beat
-                            // Normal value, so put in recent normal buffer
-                            rr_intervals_recent[rr_count_recent % RR_BUF_SIZE] = curr_missed_rr;
-                            int count = rr_count_recent < RR_BUF_SIZE ? rr_count_recent+1 : RR_BUF_SIZE;
-                            uint32_t rr_sum = 0;
-                            for(int i = 0; i < count; i++){
-                                rr_sum += rr_intervals_recent[i];
-                            }
-                            avg_rr_recent = rr_sum / count; // Update average
-                            rr_count_recent++;
-                        } 
-                        // Store all (unconditional 8 previous beats) in nominal buffer
-                        rr_intervals_nom[rr_count_nom % RR_BUF_SIZE] = curr_missed_rr;
-                        int count = rr_count_nom < RR_BUF_SIZE ? rr_count_nom+1 : RR_BUF_SIZE;
-                        uint32_t rr_sum = 0;
-                        for(int i = 0; i < count; i++){
-                            rr_sum += rr_intervals_nom[i];
-                        }
-                        avg_rr_nom = rr_sum / count; // Update average
-                        rr_count_nom++;
-
-                        // Extract features
-                        // Signal here to wait a bit longer for ML data 125 samples after to be populated
-                        extractFeatures(max_bpf_missed_index, curr_missed_rr);
-                    }
-                } else {
-                    //Serial.printf("BPF threshold for missed peak wasn't high enough\n");
-                    last_rr_index += avg_rr_nom;
-                    missed_peak_value = 0;
-                    missed_peak_index = 0;
-                    missed_counter = 0;
-                }
+                rp_max_candidate = -99999;
+                rp_max_candidate_time = 0;
 
             } else {
-                // Missed peak wasn't high enough for MWI threshold
-                //Serial.printf("MWI threshold for missed peak wasn't high enough\n");
-                last_rr_index += avg_rr_nom;
-                missed_peak_value = 0;
-                missed_peak_index = 0;
-                missed_counter = 0;
-            }
-            peak_state = SEARCH_PEAK; 
-            break;
-        }
-    }  
+                // Not missed, so check for peak candidate
+                if(OldSlopeRise && !NewSlopeRise){ // Detected falling edge, check if it's a peak candidate
+                    if(rp_z[1] < peakf){ // Below threshold, so noise, update values and max candidates/times
+                        npkf = 0.125*rp_z[1] + 0.875*npkf; // Update noise threshold
+                        peakf = npkf + (spkf-npkf)*0.5f;
+                        if(rp_z[0] > rp_max_candidate && (nsamp >= rr_low) && (nsamp <= rr_high)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
+                            rp_max_candidate = rp_z[0];
+                            rp_max_candidate_time = nsamp;
+                        }
+                    } else { // Else, this could be a peak, check the window/timing based on previous rpeaks
+                        if(nsamp >= rr_low){ // Within expected RR interval, so good candidate
+                            // Raw sample aligned with current z (legacy: x[Y_TO_X_DELAY+Z_TO_Y_DELAY+1], must be < XFILT_LEN)
+                            rp_det = (RP_RAW_PEAK_INDEX < RP_XFILT_LEN) ? rp_x[RP_RAW_PEAK_INDEX] : rp_x[0];
+                            rp_value = rp_z[1];
+                            RR_int = nsamp_ds - rp_buf[0].peak_time; // Calculate RR interval to return
 
+                            int avg_rr = 0;
+                            for(int i=RP_LENGTH-1; i > 0; i--){ // Shift RR intervals
+                                rr_ints[i] = rr_ints[i-1];
+
+                            }
+                            rr_ints[0] = RR_int;
+                            for(int i = 0; i < RP_LENGTH; i++){
+                                avg_rr += rr_ints[i];
+                            }
+                            avg_rr /= RP_LENGTH; // Average over all 5 intervals
+
+                            // Now update window variables (next expected peak window)
+                            rr_low = nsamp_ds + (uint64_t)(0.7 * avg_rr);
+                            rr_high = nsamp_ds + (uint64_t)(1.3 * avg_rr);
+                            rr_missed = nsamp_ds + (uint64_t)(1.6 * avg_rr);
+                            spkf = 0.125*rp_value + 0.875*spkf; // Update signal peak threshold
+                            peakf = npkf + (spkf-npkf)*0.5f;
+
+                            for(int i = RP_LENGTH-1; i > 0; i--){ // Update detected peaks
+                                rp_buf[i].peak_val = rp_buf[i-1].peak_val;
+                                rp_buf[i].peak_time = rp_buf[i-1].peak_time;
+                            }
+                            rp_buf[0].peak_val = rp_value;
+                            rp_buf[0].peak_time = nsamp_ds;
+                            rp_max_candidate = -99999;
+                            rp_max_candidate_time = 0;
+
+                            // Finally, extract features
+                            extract_features(RR_int, RP_RAW_PEAK_INDEX);
+
+                        } else {
+                            // Too early, reject mark in buffer with lower amplitude
+                        }
+                    }
+                }
+            }
+            OldSlopeRise = NewSlopeRise;
+            return RR_int;
+        break;
+
+        case UNSTABLE:
+
+        break;
+    }
+    return 0; // INIT, LEARNING, UNSTABLE, or no peak in SEARCH_PEAK
 }
 
-void ECG::extractFeatures(uint32_t bpf_peak_index, int rr_int){
-    // Extract features
-    // Using BPF index
-    // Go into filtered 400Hz buffer
-    static bool oneshot = true;
-    uint32_t bpf_filt_latency = (BPF_SIZE-1)/2;
-    int32_t est_raw_peak_idx = bpf_peak_index + bpf_filt_latency;
-
-    // Probably not exact, so search around 5 or so samples
-    int32_t search_center_idx = (PTIndex - est_raw_peak_idx - 1 + WINDOW_SIZE) % WINDOW_SIZE;
-    int32_t max_val = windowPT[search_center_idx];
-    int32_t final_peak_idx = search_center_idx;
-    for(int i=-5; i<=5; i++){
-        int s_idx = (search_center_idx + i + WINDOW_SIZE) % WINDOW_SIZE;
-        if(windowPT[s_idx] > max_val){
-            max_val = windowPT[s_idx];
-            final_peak_idx = s_idx;
-        }
+void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
+    // Extracts:
+    /*
+    - RR Interval (ms)
+    - R-Peak Amplitude
+    - Baseline Amplitude
+    - Heart Rate (bpm) -> OVER BLE
+    - Heart Rate Variability (ms) -> OVER BLE
+    */
+    ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
+    if(ECG_Features.rr_interval_ms == 0){
+        ECG_Features.heart_rate = 0; // Clamp to 0 to avoid potential div by 0
+    } else {
+        ECG_Features.heart_rate  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
     }
-    // final_peak_idx now has final index in "RAW" (400Hz LPF buffer)
-    int time_diff = (bpf_peak_index - final_peak_idx)*2; // Time difference between peaks due to filt latency (convert to ms)
-    // ^ timestamp is relative to 400Hz signal and is incremented
-
-    // Baseline calculation - back up 70 ms to be in center of baseline area
-    int32_t backup_n = 12;
-    int32_t backup_idx = (final_peak_idx - backup_n + WINDOW_SIZE) % WINDOW_SIZE;
-    int tempsum = 0;
-    for(int i=-6; i<6; i++){ // In center of Baseline window
-        int avg_idx = (backup_idx + i + WINDOW_SIZE) % WINDOW_SIZE;
-        tempsum += windowPT[avg_idx];
-        // Serial.printf("Adding baseline value to tempsum: %d\n", windowPT[avg_idx]);
+    int32_t backup_n = 20; // 100ms anchor, then average next 10 samples for baseline value
+    int32_t start_idx = true_peak_index+backup_n;
+    int64_t tempsum = 0;
+    for(int i = start_idx; i < start_idx+10; i++){ // Average window of 50ms after backing up 100ms from rpeak
+        tempsum += (int64_t)rp_x[i];
     }
-    // J-point calculation - start from peak
-    int32_t prev_val = windowPT[final_peak_idx];
-    int j_idx;
-    int swave_idx;
-    for(int i=1; i<20; i++){
-        swave_idx = (final_peak_idx + i + WINDOW_SIZE) % WINDOW_SIZE;
-        if(windowPT[swave_idx] > prev_val){
-            // No longer decreasing! found S wave
-            // Correct exact peak was 1 sample ago
-            swave_idx = (swave_idx - 1 + WINDOW_SIZE) % WINDOW_SIZE;
-            j_idx = swave_idx;
-            break;
-        }
-        prev_val = windowPT[swave_idx];
-    }
-    // Jpoint should be ~10ms after S wave (j_idx stores current swave_idx now)
-    j_idx = (j_idx + 5 + WINDOW_SIZE) % WINDOW_SIZE; // 5 samples @ 400Hz
-    // j_idx now contains final jpoint idx
+    ECG_Features.baseline_amplitude = (int64_t)(tempsum/10.0f);
+    ECG_Features.r_peak_amplitude = rp_x[true_peak_index] - ECG_Features.baseline_amplitude;
+    update_hrv(ECG_Features.rr_interval_ms); // Input is rr_int in ms
 
-    // Populate features
-    ECG_Features.bl_amplitude = (int32_t)(tempsum / backup_n);
-    ECG_Features.r_peak_amplitude = max_val - ECG_Features.bl_amplitude;
-    ECG_Features.r_peak_time = timestamp - time_diff;
-    ECG_Features.rr_interval = rr_int*5; // In ms
-    ECG_Features.heart_rate = 60000.0f/ECG_Features.rr_interval;
-    ECG_Features.j_point_amplitude = windowPT[j_idx] - ECG_Features.bl_amplitude;
-    updateHRV(ECG_Features.rr_interval);
-
-    Serial.printf("ECG Feature Dump\n");
-    Serial.printf("Heart Rate (BPM): %.2f\n", 60000.0f/ECG_Features.rr_interval);
-    Serial.printf("Baseline Amplitude: %d\n", ECG_Features.bl_amplitude);
-    Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
-    Serial.printf("R Peak Time (Epoch ms): %llu\n", ECG_Features.r_peak_time);
-    Serial.printf("J Point Amplitude: %d\n", ECG_Features.j_point_amplitude); // Will add R peak time whenever backend ppl tell me what time format to use...
-    Serial.printf("Heart Rate Variability: %.2f\n", ECG_Features.hrv);
-    Serial.printf("\n\n");
-    // Form feature packet (would be normal feature struct, but features only needs subset)
-    ECG_feature_packet.heart_rate = (60000.0f/ECG_Features.rr_interval);
-    ECG_feature_packet.hrv = ECG_Features.hrv;
-    ECG_feature_packet.rp_time = ECG_Features.r_peak_time;
-
-    if(ble_connected){
-        Serial.printf("PROCESSING: Sending features to BLE task...\n");
-        xQueueSend(bleQueue_h, &ble_feature_packet, 0);
-    }
-    
-    feature_ready = true;
-     // Capture the 250Hz interpolated signal
-    if(num_rr % 5 == 0){ // Get like 5th rr interval once it's settled and got going
-        oneshot = false;
-       // printDebugFeatures(bpf_peak_index, j_idx, backup_idx, ECG_Features.bl_amplitude); // Marks final peak, jpoint, and baseline middle idx
-    }
+    // ALL FEATURES EXTRACTED
+    // Send over BLE beacon (given that BLE task awake)
+    // Form BLE data packet
+    ecg_ble_packet.packet_type = BLE_ECG;
+    ecg_ble_packet.hr = ECG_Features.heart_rate;
+    ecg_ble_packet.hrv = ECG_Features.hrv_ms;
+    xQueueSend(bleQueue_h, &ecg_ble_packet, 0); // Send to BLE task to transmit
 }
 
-void ECG::updateHRV(int32_t rr_int_ms){
-    // Add incoming RR interval to HRV buffer (larger than PT one)
+void ECG::update_hrv(int32_t rr_int_ms){
+    // Add incoming RR interval to HRV buffer
     hrv_buf[hrv_idx] = rr_int_ms;
     hrv_idx = (hrv_idx + 1) % HRV_WIN;
 
@@ -586,88 +364,11 @@ void ECG::updateHRV(int32_t rr_int_ms){
         }
     }
     if(calc_count > 0){ // divide by 0 protection
-        ECG_Features.hrv = sqrt((float)sum_diffs/((float)calc_count));
+        ECG_Features.hrv_ms = sqrt((float)sum_diffs/((float)calc_count));
     } else {
-        ECG_Features.hrv = 0.0f; // Set 0 for now?
+        ECG_Features.hrv_ms = 0.0f; // Set 0 for now?
     }
     
-}
-
-void ECG::printDebugFeatures(int32_t r_idx, int32_t j_idx, int32_t bl_idx, int32_t bl_val) {
-    // We want to print the buffer chronologically (Oldest -> Newest)
-    // The "Head" of the circular buffer is PTIndex.
-    // So Oldest = PTIndex. Newest = PTIndex - 1.
-
-    #if SENDML
-    // Make sure that r_idx parameter is bpf_peak_index
-    uint32_t bpf_filt_latency = (BPF_SIZE-1)/2;
-    int32_t est_ml_peak_idx = r_idx + bpf_filt_latency;
-    Serial.printf("est ml peak idx: %d\n", est_ml_peak_idx);
-    int search_window = 10; // search 5 samples each side
-    int max_ml_index = (ml_index - (int32_t)(est_ml_peak_idx*1.25) - 1 + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
-    int curr_ml_peak = mlWindow[max_ml_index]; // Guess this first
-    //curr_peak should be max, but let's search around just to make sure
-    for(uint32_t i=-search_window; i<=search_window; i++){
-        int curr = (max_ml_index + i + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
-        if(fabsf(mlWindow[curr]) > curr_ml_peak) {
-            curr_ml_peak = mlWindow[curr];
-            max_ml_index = curr;
-        }
-    }
-
-    // Serial.printf("Max ML peak index: %d\n", max_ml_index);
-    // Serial.printf("Max BPF peak index: %d\n", r_idx);
-
-    for(int i=-125; i<=125; i++){
-        int idx = (max_ml_index + i + ML_WINDOW_SIZE) % ML_WINDOW_SIZE;
-        int32_t signal = mlWindow[idx];
-        int32_t marker = 0;
-        if(idx == max_ml_index){
-            marker = 5000;
-        }
-        //sendSerialECG(0, signal, marker, 0, 0);
-        //delay(4);
-    }
-
-
-    #else
-    int samples_before = 125;
-    int samples_after = 125;
-
-    int total_print_len = samples_before + samples_after;
-    int start_print_idx = (r_idx - samples_before + WINDOW_SIZE) % WINDOW_SIZE;
-    
-    for (int i = 0; i < total_print_len; i++) {
-        // Calculate the actual index in the circular buffer
-        int actual_idx = (start_print_idx + i) % WINDOW_SIZE;
-        //Serial.printf("Current idx: %d\n", actual_idx);
-        
-        int32_t signal = windowPT[actual_idx];
-        
-        // Create a "Marker" signal that is 0 unless it hits a feature index
-        int32_t marker = 0; // Default to 0 for visualization
-
-        if (actual_idx == r_idx) {
-            marker = 5000; // Huge spike for R-Peak
-        } else if(actual_idx == bl_idx){
-            marker = 4000; // mid range spike for BL idx
-        } else if (actual_idx == j_idx) {
-            marker = 2000; // Medium spike for J-point
-        }
-        //sendSerialECG(0, signal, marker, 0, 0);
-    }
-    #endif
-    
-}
-
-
-bool ECG::getPeakWindow(float* buffer) {
-    if(!windowSend) return false;
-    for(uint16_t i=0; i<WINDOW_SIZE; i++){
-        buffer[i] = peakWindow[i];
-    }
-    windowSend = false; // clear after reading
-    return true;
 }
 
 bool ECG::getSample(int32_t& sample){
@@ -691,38 +392,4 @@ void ECG::pushSample(int32_t sample){
 	}
 	ecg_fifo[fifo_tail] = sample;
 	fifo_tail = (fifo_tail + 1) % ECG_LEN;
-}
-
-
-
-void ECG::sendSerialECG(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg){
-  msg[0] = 0x55; // Header
-
-
-  msg[1] = (uint8_t)(wl1 & 0xFF);
-  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
-  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
-  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
-
-  msg[5] = (uint8_t)((wl2 & 0xFF));
-  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
-  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
-  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
-
-  msg[9] = (uint8_t)((wl3 & 0xFF));
-  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
-  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
-  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
-
-  msg[13] = (uint8_t)((ecg & 0xFF));
-  msg[14] = (uint8_t)((ecg >> 8) & 0xFF);
-  msg[15] = (uint8_t)((ecg >> 16) & 0xFF);
-  msg[16] = (uint8_t)((ecg >> 24) & 0xFF);
-
-
-  msg[SERIAL_LENGTH-1] = msg[1];
-  for(int i=2; i<SERIAL_LENGTH-1; i++){
-    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
-  }
-  Serial.write(msg, SERIAL_LENGTH);
 }

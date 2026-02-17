@@ -6,25 +6,18 @@ extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 extern SemaphoreHandle_t i2c_lock;
 
-PPG::PPG(){
-    // Create MAX86174 object
-    ppg_sensor = new MAX86174(5,18);
+    float current_sample = 0;
+    bool full = false;
 
-    for (int w = 0; w < NUM_WAVELENGTHS; w++) {
+PPG::PPG() {
+    // Create MAX86174 object
+    // ppg_sensor = new MAX86174(5,18);     moved initialization to main function
+
     for (int i = 0; i < NB; i++) {
-        wavelengths[w].history[i] = 0;
-        wavelengths[w].lpfOutput[i] = 0;
+        lp_history[i] = 0;
+        lpfOutput[i] = 0;
     }
-}
-    
-    // Init filter buffers to 0
-   /* for(int i=0; i<72; i++){
-        history[i] = 0;        // HPF input buffer (raw samples)
-        hpfHistory[i] = 0;      // LPF input buffer (HPF output)
-        hpfOutput[i] = 0;       // HPF output buffer
-        filteredSample[i] = 0;  // LPF output buffer (final output)
-    }
-        */
+
     for(int i=0; i<3; i++){
         filtDerivative[i] = 0;
     }
@@ -60,18 +53,16 @@ PPG::PPG(){
     currentMaxSlopeVal = 0.0;
     procState = INIT_PPG;
 
+
     testMaxDiff = 0;
     testPeak = 0;
     testEnd = 0;
     filtIndex = 0;
 }
 
-
+// can be removed later
 void PPG::begin() {
-
     ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp
-
-
     while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
         Serial.println("PPG sensor not found.");
         delay(500);
@@ -80,88 +71,30 @@ void PPG::begin() {
     #if DEBUG == 1
     Serial.println("PPG module initialized.");
     #endif
-
 }
+// -----------------------------------------------------
 
-void PPG::update() {
-    xSemaphoreTake(i2c_lock, portMAX_DELAY);
-    uint16_t numNewSamples = checkSamples();
-    xSemaphoreGive(i2c_lock);
-    
+void PPG::update(float input) {
     static uint32_t current_time = millis();
-    
-    while(!empty()){
-        
-        
-        readSample();
-        
-      //  hpfFilter();                                // Apply high-pass filter first (removes baseline drift)
-      //  lpfFilter();                                // Apply low-pass filter on HPF output (removes high-frequency noise)
+    lpFilter(input);   // Apply low-pass filter
+    //detectPeak();  // Detect peaks in filtered signal
+}   
 
-        // Store in history buffer (circular)
-       // filteredHistory[historyWriteIndex] = filteredSample[0];
-      //  derivativeHistory[historyWriteIndex] = filtDerivative[0];
-       // historyTimestamps[historyWriteIndex] = sample_timestamp;
-       // historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
-      //  filtIndex++;
-
-        int wl = -1;
-        Serial.printf("PPG Tag: %02X\n", raw_sample.tag);
-        switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG2: wl = 0; meas1_ready = true; /*Serial.printf("MEAS1 READY\n");*/ break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS2_PPG2: wl = 1; meas2_ready = true; /*Serial.printf("MEAS3 READY\n");*/ break;  // 810nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS3_PPG2: wl = 2; meas3_ready = true; /*Serial.printf("MEAS4 READY\n");*/ break;  // 670 & 770nm shorted on PD2 (PD2 on chip)
-        }
-
-        if(wl != -1){ // If this is a valid measurement we're looking for
-            float input = (float)(raw_sample.val);
-            lpFilter(wavelengths[wl], input);
-            
-            #if DEBUG == 1
-                if(meas1_ready && meas2_ready && meas3_ready){
-                    // All samples ready, assemble csv row
-                    nsamp_ppg++; // Increment for all wavelengths (100Hz)
-                    meas1_ready = false;
-                    meas2_ready = false;
-                    meas3_ready = false;
-                    ppg_debug_ready = true; // Trigger to main.cpp processing task that ppg samples ready
-                }
-            #endif 
-        }  
-    }
-}
-
-void PPG::lpFilter(ppg_wavelength &wl, float input){
+void PPG::lpFilter(float input){
     // Shift history buffer (raw input samples)
     for (int i = NB - 1; i > 0; i--) {
-        wl.history[i] = wl.history[i - 1];
-        wl.lpfOutput[i] = wl.lpfOutput[i - 1];
+        lp_history[i] = lp_history[i - 1];
+        lpfOutput[i] = lpfOutput[i - 1];
     }
-    wl.history[0] = input;
+    lp_history[0] = input;
 
-    // Apply band-pass filter on raw samples
+    // Apply low-pass filter on raw samples
     float sum = 0;
     for (int i = 0; i < NB; i++) {
-        sum += B[i] * wl.history[i];
+        sum += B[i] * lp_history[i];
     }
-    wl.lpfOutput[0] = sum;
+    lpfOutput[0] = sum;
 }
-
-
-void PPG::readSample() {
-    raw_sample = ppg_sensor->samples.front();
-    ppg_sensor->samples.pop_front();            // Pop front after getting new sample
-    
-}
-
-uint16_t PPG::checkSamples() {
-    return ppg_sensor->check();
-}
-
-bool PPG::empty(){
-    return ppg_sensor->samples.empty();
-}
-
 
 void PPG::detectPeak() {
 if (numSamp < 2) {
