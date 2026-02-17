@@ -90,6 +90,8 @@ struct ecg_features {
 };
 struct ecg_features feature_data;
 
+int32_t bl_diff_history[5];
+
 // Large buffers: store every sample's filter output and TRUE peak spikes (raw-aligned)
 int32_t x_buf[BUF_SIZE];
 int32_t y_buf[BUF_SIZE];
@@ -189,7 +191,14 @@ void update_baseline(void) {
             int32_t bl = (int32_t)(sum_baseline / BASELINE_WINDOW);
 
             int32_t bl_diff = bl - bl_prev;
-
+            for(int i = 4; i > 0; i--){
+                bl_diff_history[i] = bl_diff_history[i-1];
+            }
+            bl_diff_history[0] = bl_diff;
+            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH){
+                peak_state = UNSTABLE;
+                std::cout << "Baseline unstable! Putting peak state in UNSTABLE" << std::endl;
+            }
             // Write to the big buffer for the entire baseline window
             uint64_t start = (nsamp >= (uint64_t)BASELINE_WINDOW) ? (nsamp - BASELINE_WINDOW) : 0;
             uint64_t end = nsamp;
@@ -521,6 +530,28 @@ int detectRPeak(){
             OldSlopeRise = NewSlopeRise;
             return RR_int;
 
+        break;
+
+        case UNSTABLE:
+            /*  UNSTABLE STATE
+                We were put in here because the baseline was unstable, meaning bad signal quality
+                Observe baseline derivative until it stablizes and we can return to SEARCH_PEAK
+            */
+            // Will need to play around with threshold of windows until we're good to go again
+            // Also will zero out raw buffer that will go to ML so model knows data is bad
+            uint8_t good_diff_count = 0;
+            for(int i = 0; i < 5; i++){
+                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH){
+                    good_diff_count++;
+                }
+            }
+            if(good_diff_count == 5){
+                peak_state = SEARCH_PEAK;
+                std::cout << "Baseline stable! Returning to SEARCH_PEAK" << std::endl;
+            } else {
+                peak_state = UNSTABLE;
+                std::cout << "Baseline still unstable! Staying in UNSTABLE" << std::endl;
+            }
         break;
     }
     return 0;  // INIT, LEARNING, or no peak in SEARCH_PEAK

@@ -16,8 +16,8 @@ struct ecg_features {
   uint32_t rr_interval_ms;
   uint32_t r_peak_amplitude;
   int64_t baseline_amplitude;
-  uint32_t heart_rate;
-  uint32_t hrv_ms;
+  int32_t heart_rate;
+  float hrv_ms;
 };
 
 

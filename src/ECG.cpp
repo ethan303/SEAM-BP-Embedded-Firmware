@@ -150,7 +150,7 @@ int32_t ECG::detect_rpeak() {
                         rp_buf[i].peak_time = rp_buf[i-1].peak_time;
                     }
                     rp_buf[0].peak_val = rp_z[1];
-                    rp_buf[0].peak_time = nsamp-1;
+                    rp_buf[0].peak_time = nsamp_ds-1;
                     rp_num_init_peaks++;
                 } else { // Didn't meet initial threshold, keep # of false peaks & running sum for noise calculation
                     rp_noise_estimate += rp_z[1];
@@ -185,9 +185,9 @@ int32_t ECG::detect_rpeak() {
                     npkf = (rp_noise_estimate > 0 && rp_num_false_peaks > 0) ? (rp_noise_estimate/rp_num_false_peaks) : 0;
                     spkf = rp_initial_threshold;
                     peakf = npkf + (spkf-npkf) * 0.5f;
-                    rr_low = nsamp + (uint64_t)(0.7*FS_L);
-                    rr_high = nsamp + (uint64_t)(1.3*FS_L);
-                    rr_missed = nsamp + (uint64_t)(1.6*FS_L);
+                    rr_low = nsamp_ds + (uint64_t)(0.7*FS_L);
+                    rr_high = nsamp_ds + (uint64_t)(1.3*FS_L);
+                    rr_missed = nsamp_ds + (uint64_t)(1.6*FS_L);
                 }
                 rpeak_state = SEARCH_PEAK;
             }
@@ -312,7 +312,11 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     - Heart Rate Variability (ms) -> OVER BLE
     */
     ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
-    ECG_Features.heart_rate  = (uint32_t)(60000.0f / ECG_Features.rr_interval_ms);     // BPM, same as [PEAK]
+    if(ECG_Features.rr_interval_ms == 0){
+        ECG_Features.heart_rate = 0; // Clamp to 0 to avoid potential div by 0
+    } else {
+        ECG_Features.heart_rate  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
+    }
     int32_t backup_n = 20; // 100ms anchor, then average next 10 samples for baseline value
     int32_t start_idx = true_peak_index+backup_n;
     int64_t tempsum = 0;
