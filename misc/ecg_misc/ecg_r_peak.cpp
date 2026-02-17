@@ -82,11 +82,11 @@ uint64_t nsamp = 0;
 int32_t file_sample;
 
 struct ecg_features {
-    uint32_t rr_interval;
+    uint32_t rr_interval_ms;
     uint32_t r_peak_amplitude;
     int64_t baseline_amplitude;
     uint32_t heart_rate;
-    uint32_t hrv;
+    uint32_t hrv_ms;
 };
 struct ecg_features feature_data;
 
@@ -258,8 +258,8 @@ void extract_features(int32_t rr_int, int32_t true_peak_index){
     - Heart Rate Variability (ms) -> OVER BLE
     */
     // RR: same conversion as [PEAK] (samples -> ms, BPM = 60*FS/rr_int) so Feature Dump matches [PEAK] output
-    feature_data.rr_interval = (uint32_t)((rr_int * 1000) / FS);           // ms
-    feature_data.heart_rate  = (uint32_t)(60.0f * FS / (float)rr_int);     // BPM, same as [PEAK]
+    feature_data.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS);           // ms
+    feature_data.heart_rate  = (uint32_t)(60000.0f / feature_data.rr_interval_ms);     // BPM, same as [PEAK]
     int32_t backup_n = 20; // 100ms anchor, then average 8 samples around it for baseline value
     int32_t start_idx = true_peak_index+backup_n;
     int64_t tempsum = 0;
@@ -276,15 +276,15 @@ void extract_features(int32_t rr_int, int32_t true_peak_index){
         if(g >= 0 && g < BUF_SIZE)
             phase_buf[g] = 0;
     }
-    updateHRV(feature_data.rr_interval); // Input is rr_int in ms
+    updateHRV(feature_data.rr_interval_ms); // Input is rr_int in ms
     std::cout << "ECG Feature Dump" << std::endl;
-    std::cout << "RR Interval: " << feature_data.rr_interval << " ms" << std::endl;
+    std::cout << "RR Interval: " << feature_data.rr_interval_ms << " ms" << std::endl;
     std::cout << "Heart Rate: " << feature_data.heart_rate << " bpm" << std::endl;
     std::cout << "Baseline Amplitude: " << feature_data.baseline_amplitude << std::endl;
     std::cout << "R-Peak Amplitude: " << feature_data.r_peak_amplitude << std::endl;
-    std::cout << "Heart Rate Variability: " << feature_data.hrv << " ms" << std::endl;
+    std::cout << "Heart Rate Variability: " << feature_data.hrv_ms << " ms" << std::endl;
     std::cout << "------------------------" << std::endl;
-    std::cout.flush(); // so this dump appears before [PEAK] and matches the same peak
+    std::cout.flush();
 }
 
 void updateHRV(int32_t rr_int){
@@ -308,9 +308,9 @@ void updateHRV(int32_t rr_int){
         }
     }
     if(calc_count > 0){
-        feature_data.hrv = sqrt((float)sum_diffs/((float)calc_count));
+        feature_data.hrv_ms = sqrt((float)sum_diffs/((float)calc_count));
     } else {
-        feature_data.hrv = 0;
+        feature_data.hrv_ms = 0;
     }
 }
 
@@ -455,14 +455,6 @@ int detectRPeak(){
 
                 extract_features(RR_int, RAW_PEAK_INDEX + missed_offset);
 
-                std::cout << "  [MISSED] RR_int(inflated): " << rr_ints[0] << " samples (" << ((float)rr_ints[0]*1000.0f/FS) << " ms)"
-                          << " | avg_rr(excl [0]): " << avg_rr << " (" << ((float)avg_rr*1000.0f/FS) << " ms, " << (60.0*FS/(float)avg_rr) << " BPM)" << std::endl;
-                std::cout << "  rr_ints[]: ";
-                for(int i = 0; i < RP_LENGTH; i++) std::cout << rr_ints[i] << "(" << ((float)rr_ints[i]*1000.0f/FS) << "ms) ";
-                std::cout << std::endl;
-                std::cout << "  Window: low=" << rr_low_thresh << " high=" << rr_high_thresh << " missed=" << rr_missed_thresh
-                          << " | spkf=" << spkf << " npkf=" << npkf << " peakf=" << peakf << std::endl;
-
                 max_candidate = -99999;
                 max_candidate_time = 0;
 
@@ -475,9 +467,7 @@ int detectRPeak(){
                         if(z[0] > max_candidate && (nsamp >= rr_low_thresh) && (nsamp <= rr_high_thresh)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
                             max_candidate = z[0];
                             max_candidate_time = nsamp;
-                            //std::cout << "Updated max candidate: " << max_candidate << " at time (nsamp): " << max_candidate_time << std::endl;
                         }
-                        //std::cout << "z[0]: " << z[0] << " max_candidate: " << max_candidate << " nsamp: " << nsamp << " rr_low_thresh: " << rr_low_thresh << " rr_high_thresh: " << rr_high_thresh << std::endl;
                     } else { // Else, this could be a peak, check the window/timing based on previous rpeaks
                         if(nsamp >= rr_low_thresh){ // Within expected RR interval, so good candidate
                             //std::cout << "Found peak candidate at sample " << nsamp-1 << " with z value " << z[1] << std::endl;
@@ -518,20 +508,9 @@ int detectRPeak(){
                             // Finally, extract features
                             extract_features(RR_int, RAW_PEAK_INDEX);
 
-                            std::cout << "  [PEAK] RR_int: " << RR_int << " samples (" << ((float)RR_int*1000.0f/FS) << " ms, " << (60.0*FS/(float)RR_int) << " BPM)"
-                                      << " | avg_rr: " << avg_rr << " (" << ((float)avg_rr*1000.0f/FS) << " ms, " << (60.0*FS/(float)avg_rr) << " BPM)" << std::endl;
-                            std::cout << "  rr_ints[]: ";
-                            for(int i = 0; i < RP_LENGTH; i++) std::cout << rr_ints[i] << "(" << ((float)rr_ints[i]*1000.0f/FS) << "ms) ";
-                            std::cout << std::endl;
-                            std::cout << "  Window: low=" << rr_low_thresh << " high=" << rr_high_thresh << " missed=" << rr_missed_thresh
-                                      << " | spkf=" << spkf << " npkf=" << npkf << " peakf=" << peakf << std::endl;
-
                             /******* TODO: Implement Baseline and features, test output also */
                         } else {
                             // Too early, reject mark in buffer with lower amplitude
-                            std::cout << "  [REJECTED] z=" << z[1] << " at nsamp=" << nsamp
-                                      << " (too early: nsamp < rr_low=" << rr_low_thresh
-                                      << ", need " << (rr_low_thresh - nsamp) << " more samples)" << std::endl;
                             int64_t rejected_raw = (int64_t)nsamp - PIPELINE_DELAY_SAMPLES;
                             if (rejected_raw >= 0 && rejected_raw < BUF_SIZE)
                                 peak_spike_buf[rejected_raw] = PEAK_SPIKE_REJECTED;

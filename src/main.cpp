@@ -12,11 +12,7 @@
 #include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
 
-void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4, int16_t ecg);
 const char* ntpServer = "pool.ntp.org";
-
-uint8_t msg[SERIAL_LENGTH];
-
 TaskHandle_t procTask_h;
 TaskHandle_t transmitTask_h;
 TaskHandle_t debugTask_h;
@@ -346,7 +342,6 @@ void task_ble(void* param){
             if(xQueueReceive(bleQueue_h, &incoming_ble_packet, 500)){
                 if(incoming_ble_packet.packet_type == BLE_ECG){ // HR and HRV (bytes 0, 1)
                     Serial.printf("BLE TASK: Receiving ECG BLE packet...\n");
-                    // HR: 0–255 BPM (restrict to 0-255)
                     int hr = (int)(incoming_ble_packet.hr);
                     data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
                     int hrv = (int)(incoming_ble_packet.hrv);
@@ -488,12 +483,11 @@ void task_debug(void* param){
         // Handle ECG
         while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
             myECG.update(ecg_sample);
-            if(myECG.pt_samp_ready){
-                myECG.pt_samp_ready = false;
-                ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_pt*(float)(1/200.0f)*1000.0f;
-                ecg_debug_json["ECG"] = myECG.pt_sample;
+            if(myECG.ds_samp_ready){
+                myECG.ds_samp_ready = false;
+                ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
+                ecg_debug_json["ECG"] = myECG.ds_sample;
                 String ecg_data;
-                Serial.printf("Sending ECG to MQTT\n");
                 serializeJson(ecg_debug_json, ecg_data);
                 mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
             }
@@ -682,37 +676,37 @@ void ecg_sleep(){
     xSemaphoreGive(i2c_lock);
 }
 
-void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg){
-  msg[0] = 0x55; // Header
+// void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg){
+//   msg[0] = 0x55; // Header
 
 
-  msg[1] = (uint8_t)(wl1 & 0xFF);
-  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
-  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
-  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
+//   msg[1] = (uint8_t)(wl1 & 0xFF);
+//   msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
+//   msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
+//   msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
 
-  msg[5] = (uint8_t)((wl2 & 0xFF));
-  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
-  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
-  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
+//   msg[5] = (uint8_t)((wl2 & 0xFF));
+//   msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
+//   msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
+//   msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
 
-  msg[9] = (uint8_t)((wl3 & 0xFF));
-  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
-  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
-  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
+//   msg[9] = (uint8_t)((wl3 & 0xFF));
+//   msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
+//   msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
+//   msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
 
-  msg[13] = (uint8_t)((ecg & 0xFF));
-  msg[14] = (uint8_t)((ecg >> 8) & 0xFF);
-  msg[15] = (uint8_t)((ecg >> 16) & 0xFF);
-  msg[16] = (uint8_t)((ecg >> 24) & 0xFF);
+//   msg[13] = (uint8_t)((ecg & 0xFF));
+//   msg[14] = (uint8_t)((ecg >> 8) & 0xFF);
+//   msg[15] = (uint8_t)((ecg >> 16) & 0xFF);
+//   msg[16] = (uint8_t)((ecg >> 24) & 0xFF);
 
 
-  msg[SERIAL_LENGTH-1] = msg[1];
-  for(int i=2; i<SERIAL_LENGTH-1; i++){
-    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
-  }
-  Serial.write(msg, SERIAL_LENGTH);
-}
+//   msg[SERIAL_LENGTH-1] = msg[1];
+//   for(int i=2; i<SERIAL_LENGTH-1; i++){
+//     msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
+//   }
+//   Serial.write(msg, SERIAL_LENGTH);
+// }
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 
