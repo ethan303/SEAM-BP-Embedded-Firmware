@@ -17,13 +17,14 @@ struct ecg_features {
   uint32_t r_peak_amplitude;
   int64_t baseline_amplitude;
   int32_t heart_rate;
-  float hrv_ms;
+  float hrv_ms = 0;
 };
 
 
     ECG(); // constructor
     
     void begin(); // initialize the ECG module
+    void reset(); // re-anchor: clear all buffers and restart state machine from INIT
     void update(int32_t); // update the ECG data
     bool ecg_debug_ready;
 
@@ -50,6 +51,10 @@ struct ecg_features {
     SfeADS1219ArdI2C ads1219;
 
     ble_packet ecg_ble_packet;
+
+    // State machine enums
+  
+    rpeak_state_t rpeak_state = INIT; // So main can access it
 
 private:
   // Raw data processing (from ADS1219)
@@ -82,6 +87,7 @@ private:
   float baseline; // Baseline value
   float sum_baseline = 0; // Sum for moving average
   uint16_t n_baseline = 0; // Counts up to 50 for window
+  int32_t bl_diff_history[5];
 
 
 // ---------- HRV ----------
@@ -108,9 +114,7 @@ private:
   int32_t rp_y[RP_YFILT_LEN];  // IIR LPF output
   int32_t rp_z[RP_ZFILT_LEN];  // MWI/BPF output
 
-  // State machine enums
-  enum rpeak_state_t { INIT, LEARNING, SEARCH_PEAK, UNSTABLE };
-  rpeak_state_t rpeak_state = INIT;
+  
 
   // Slope detection
   bool NewSlopeRise = false;

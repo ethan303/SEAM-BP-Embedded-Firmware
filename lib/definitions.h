@@ -19,11 +19,11 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "ATT9ZCz63e"
-#define password "t883ps9wxyub"
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
-#define broker_id "192.168.30.122"
+#define broker_id "10.86.24.213"
 #define broker_port 1883
 
 // Event group bits for event tasks
@@ -34,7 +34,7 @@
 #define PROCESSING_BIT      (1 << 4)
 #define BLE_BIT             (1 << 5)
 
-
+#define BASELINE_UNSTABLE_THRESH 1500000
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor
@@ -69,4 +69,6 @@ struct ble_packet {
     float battery_level;
 };
 
+
+enum rpeak_state_t { INIT, LEARNING, SEARCH_PEAK, UNSTABLE };
 #endif

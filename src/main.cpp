@@ -208,6 +208,7 @@ void setup(){
         }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
+        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
@@ -473,6 +474,8 @@ void task_debug(void* param){
     uint64_t start_time;
     int32_t ecg_sample;
     uint16_t k = 0;
+    bool lop, lon;
+    bool asleep;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -481,35 +484,41 @@ void task_debug(void* param){
         }
         
         // Handle ECG
+        lop = digitalRead(PIN_LOP);
+        lon = digitalRead(PIN_LON);
         while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
-            myECG.update(ecg_sample);
-            if(myECG.ds_samp_ready){
-                myECG.ds_samp_ready = false;
-                ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
-                ecg_debug_json["ECG"] = myECG.ds_sample;
-                String ecg_data;
-                serializeJson(ecg_debug_json, ecg_data);
-                mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+            if(!lon && !lop){
+                myECG.update(ecg_sample);
+                if(myECG.ds_samp_ready){
+                    //Serial.printf("GETTING DS_SAMP NOW\n");
+                    myECG.ds_samp_ready = false;
+                    ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
+                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE) ? 0 : myECG.ds_sample;
+                    String ecg_data;
+                    serializeJson(ecg_debug_json, ecg_data);
+                    mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+                }
+            } else {
+                asleep = true;
             }
         }   
-
         // Handle PPG
-        // ppg_update();
-        // if(ppg_debug_ready && mqtt_client.connected()){
-        //     // Assemble JSON and send
-        //     // Current values in timeslot 0 for LPF output should be it
-        //     ppg_debug_ready = false; // Trigger false
-        //     //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
-        //     ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-        //     ppg_debug_json["950nm"] = ppg_950.lpfOutput[0];
-        //     ppg_debug_json["810nm"] = ppg_810.lpfOutput[0];
-        //     ppg_debug_json["670/770nm"] = ppg_670.lpfOutput[0];
-        //     String d_data;
-        //     serializeJson(ppg_debug_json, d_data);
-        //     Serial.printf("Sending PPG to MQTT\n");
-        //     mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
-        // }
-        // //Serial.printf("Total time for task: %d\n", millis() - start_time);
+        //ppg_update();
+        if(ppg_debug_ready && mqtt_client.connected()){
+            // Assemble JSON and send
+            // Current values in timeslot 0 for LPF output should be it
+            ppg_debug_ready = false; // Trigger false
+            //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
+            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
+            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+            ppg_debug_json["670/770nm"] = ppg_670.filteredSample[0];
+            String d_data;
+            serializeJson(ppg_debug_json, d_data);
+            //Serial.printf("Sending PPG to MQTT\n");
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+        }
+        //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
 }
@@ -597,7 +606,7 @@ void ppg_update() {
             case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
         }
         if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
-            Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
+            //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
             ppg_debug_ready = true;
             meas1_ready = false;
             meas2_ready = false;
