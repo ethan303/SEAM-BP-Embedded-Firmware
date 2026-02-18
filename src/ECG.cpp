@@ -108,10 +108,10 @@ void ECG::update_baseline() {
                 bl_diff_history[i] = bl_diff_history[i-1];
             }
             bl_diff_history[0] = abs(bl_diff);
-            //Serial.printf("Current bl_diff_history: %d\n", abs(bl_diff));
-            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH && rpeak_state != UNSTABLE && rpeak_state == SEARCH_PEAK){
-                rpeak_state = UNSTABLE; // Only put in unstable mode if we are in search_peak
-                Serial.printf("Baseline unstable! Putting peak state in UNSTABLE\n");
+            Serial.printf("Current bl_diff_history: %d\n", abs(bl_diff));
+            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH && rpeak_state != UNSTABLE){
+                rpeak_state = UNSTABLE;
+                //Serial.printf("Baseline unstable! Putting peak state in UNSTABLE\n");
             }
             n_baseline = 0;
             sum_baseline = 0;
@@ -286,9 +286,9 @@ int32_t ECG::detect_rpeak() {
                         //Serial.printf("[ECG DEBUG] NOISE rejected | z[1]=%d < peakf=%d | updated npkf=%d peakf=%d\n",
                         //              rp_z[1], peakf, npkf, peakf);
                         #endif
-                        if(rp_z[0] > rp_max_candidate && (nsamp_ds >= rr_low) && (nsamp_ds <= rr_high)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
+                        if(rp_z[0] > rp_max_candidate && (nsamp >= rr_low) && (nsamp <= rr_high)){ // Only update max candidate if it's within the expected RR interval, otherwise it could be a large noise spike
                             rp_max_candidate = rp_z[0];
-                            rp_max_candidate_time = nsamp_ds;
+                            rp_max_candidate_time = nsamp;
                         }
                     } else { // Else, this could be a peak, check the window/timing based on previous rpeaks
                         if(nsamp_ds >= rr_low){ // Within expected RR interval, so good candidate
@@ -300,6 +300,7 @@ int32_t ECG::detect_rpeak() {
                             int avg_rr = 0;
                             for(int i=RP_LENGTH-1; i > 0; i--){ // Shift RR intervals
                                 rr_ints[i] = rr_ints[i-1];
+
                             }
                             rr_ints[0] = RR_int;
                             for(int i = 0; i < RP_LENGTH; i++){
