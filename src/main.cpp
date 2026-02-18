@@ -493,13 +493,11 @@ void task_debug(void* param){
                     //Serial.printf("GETTING DS_SAMP NOW\n");
                     myECG.ds_samp_ready = false;
                     ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
-                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE) ? 0 : myECG.ds_sample;
+                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE || myECG.rpeak_state == WAKE) ? 0 : myECG.ds_sample;
                     String ecg_data;
                     serializeJson(ecg_debug_json, ecg_data);
                     mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
                 }
-            } else {
-                asleep = true;
             }
         }   
         // Handle PPG

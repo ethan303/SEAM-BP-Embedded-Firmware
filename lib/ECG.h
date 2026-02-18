@@ -53,7 +53,7 @@ struct ecg_features {
     ble_packet ecg_ble_packet;
 
     // State machine enums
-  
+    rpeak_state_t prev_rpeak_state;
     rpeak_state_t rpeak_state = INIT; // So main can access it
 
 private:
@@ -149,6 +149,8 @@ private:
   int32_t  rp_max_candidate = -99999;
   uint32_t rp_max_candidate_time = 0;
   int32_t  rp_det = 0;
+
+  bool skip_first_peak = false; // Set after LEARNING/UNSTABLE/WAKE exit; first peak anchors only
 
 };
 #endif
