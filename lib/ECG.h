@@ -17,15 +17,17 @@ struct ecg_features {
   uint32_t r_peak_amplitude;
   int64_t baseline_amplitude;
   int32_t heart_rate;
-  float hrv_ms;
+  float hrv_ms = 0;
 };
 
 
     ECG(); // constructor
     
     void begin(); // initialize the ECG module
+    void reset(); // re-anchor: clear all buffers and restart state machine from INIT
     void update(int32_t); // update the ECG data
     bool ecg_debug_ready;
+    bool ecg_features_ready;
 
 
 
@@ -51,6 +53,10 @@ struct ecg_features {
 
     ble_packet ecg_ble_packet;
 
+    // State machine enums
+    rpeak_state_t prev_rpeak_state;
+    rpeak_state_t rpeak_state = INIT; // So main can access it
+
 private:
   // Raw data processing (from ADS1219)
   void firFilter(int32_t); // apply FIR filter to the 1kHz data
@@ -63,14 +69,14 @@ private:
   void update_baseline(); // update the baseline in 50 sample windows for motion artifact detection
 
 
-// ---------- Sampling / timing ----------
+// Sampling/timing
 
-    volatile uint64_t nsamp = 0;
+  volatile uint64_t nsamp = 0;
 
-    const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
-    const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
+  const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
+  const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
 
-// ---------- Raw / filtered signals (1 kHz oversampled) ----------
+// Raw / filtered signals (1 kHz oversampled)
   float raw_buf[HF_LPF_L]; // History buffer for FIR anti-alias LPF
   float ecg_hf_lpf_buf[HF_LPF_L];
   float ecg_data_buf[HF_LPF_L];
@@ -78,13 +84,14 @@ private:
   int64_t ds_sum = 0;
 
 
-// ---------- Baseline (1 kHz domain) ----------
+// Baseline (1 kHz domain)
   float baseline; // Baseline value
   float sum_baseline = 0; // Sum for moving average
   uint16_t n_baseline = 0; // Counts up to 50 for window
+  int32_t bl_diff_history[5];
 
 
-// ---------- HRV ----------
+//  HRV
   int32_t hrv_buf[HRV_WIN]; // Keep larger history here
   uint32_t hrv_idx = 0;
   uint8_t hrv_count = 0;
@@ -108,9 +115,7 @@ private:
   int32_t rp_y[RP_YFILT_LEN];  // IIR LPF output
   int32_t rp_z[RP_ZFILT_LEN];  // MWI/BPF output
 
-  // State machine enums
-  enum rpeak_state_t { INIT, LEARNING, SEARCH_PEAK, UNSTABLE };
-  rpeak_state_t rpeak_state = INIT;
+  
 
   // Slope detection
   bool NewSlopeRise = false;
@@ -145,6 +150,8 @@ private:
   int32_t  rp_max_candidate = -99999;
   uint32_t rp_max_candidate_time = 0;
   int32_t  rp_det = 0;
+
+  bool skip_first_peak = false; // Set after LEARNING/UNSTABLE/WAKE exit; first peak anchors only
 
 };
 #endif

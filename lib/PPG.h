@@ -133,6 +133,11 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
+<<<<<<< HEAD
+=======
+    void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4);
+
+>>>>>>> a0c1ac6e66eff3c6ca51591bd23e134625e6f60b
         
     uint32_t filtIndex;
 

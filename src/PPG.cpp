@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-//extern char debug_mode; // From main.cpp
+extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 extern SemaphoreHandle_t i2c_lock;
 
@@ -64,9 +64,7 @@ PPG::PPG(const char* name) : label(name) {
 
 void PPG::update(float input) {
     lpFilter(input);   // Apply low-pass filter
-    numSamp++;         // Track total samples processed
-    timestamp = (uint64_t)numSamp * 1000ULL / (uint64_t)fs;  // Derive timestamp from sample count and known sampling rate
-    detectPeak();      // Detect peaks in filtered signal
+    //detectPeak();  // Detect peaks in filtered signal
 }   
 
 void PPG::lpFilter(float input){
@@ -139,7 +137,10 @@ if (numSamp < 2) {
                 currentFeatures.pulse_endt = pulseEndTime;
                 
                 #if DEBUG == 1
-                        Serial.printf("[DEBUG][%s] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", label, postZeroCrossInd, pulseEndTime);      
+                    if(debug_mode == 'f'){
+                        Serial.printf("[DEBUG] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", postZeroCrossInd, pulseEndTime);
+                    }
+                
                 #endif
 
                 heartbeat = false;
@@ -219,14 +220,12 @@ if (numSamp < 2) {
                                 numSlopes++;
                             }
                             #if DEBUG == 1
-                           Serial.printf("[DEBUG][%s] Pulse Start detected at preZeroCrossIndex: %d, Start Time: %llu ms\n", label, preZeroCrossInd, pulseStartTime);
-                           Serial.printf("[DEBUG][%s] Pulse Mid detected at indMaxDiff: %d, Mid Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
-                            if (current_rr_interval > 0) {
-                                Serial.printf("[%s] Current RR Interval: %llu ms\n", label, current_rr_interval);
-                                Serial.printf("[%s] >BPM: %.2f\n", label, 60000.0f / (float)current_rr_interval);
-                            }
-                            Serial.printf("[%s] PPG Max Slope: %.2f at Index: %d\n", label, maxDiff, indMaxDiff);
-                            Serial.printf("[%s] PPG Max Slope Value: %.2f\n", label, currentMaxSlopeVal);
+                           // Serial.printf("[DEBUG] Pulse Start detected at preZeroCrossIndex: %d, Start Time: %llu ms\n", preZeroCrossInd, pulseStartTime);
+                           // Serial.printf("[DEBUG] Pulse Mid detected at indMaxDiff: %d, Mid Time: %llu ms\n", indMaxDiff, currentPulseMidTime);
+                           // Serial.printf("Current RR Interval: %llu ms\n", current_rr_interval);
+                           // Serial.printf(">BPM: %.2f\n", (60000/current_rr_interval));
+                           // Serial.printf("PPG Max Slope: %.2f at Index: %d\n", maxDiff, indMaxDiff);
+                           // Serial.printf("PPG Max Slope Value: %.2f\n", currentMaxSlopeVal);
                             #endif
                         
                    }
@@ -263,11 +262,11 @@ if (numSamp < 2) {
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
         
-            
-                Serial.printf("[DEBUG][%s] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
-                                label, currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
+            if(debug_mode == 'f'){ // Print features only if debug mode is feature
+                Serial.printf("[DEBUG] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
+                                currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
                                 currentFeatures.ppg_rr_int);
-            
+            }
         
         #endif
 
@@ -339,4 +338,3 @@ bool PPG::getPeakWindow(float* buffer) {
     Serial.println("[BATCH] Buffer Read and Reset.");
     return true;
 }
-

@@ -34,7 +34,7 @@
 #define PROCESSING_BIT      (1 << 4)
 #define BLE_BIT             (1 << 5)
 
-
+#define BASELINE_UNSTABLE_THRESH 2500000
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor
@@ -69,4 +69,6 @@ struct ble_packet {
     float battery_level;
 };
 
+
+enum rpeak_state_t { INIT, LEARNING, SEARCH_PEAK, UNSTABLE, WAKE };
 #endif

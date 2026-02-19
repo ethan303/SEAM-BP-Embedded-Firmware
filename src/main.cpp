@@ -11,6 +11,7 @@
 #include "Adafruit_MAX1704X.h"
 #include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
+#include "mbedtls/aes.h" // <- BLE beacon encryption
 
 const char* ntpServer = "pool.ntp.org";
 TaskHandle_t procTask_h;
@@ -28,6 +29,8 @@ SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
 JsonDocument ecg_debug_json;
+JsonDocument ecg_feature_json;
+JsonDocument ppg_feature_json;
 
 esp_pm_config_esp32s3_t pm_config = {
     .max_freq_mhz = 80,
@@ -68,6 +71,8 @@ PPG ppg_810("810nm");
 PPG ppg_670("670nm");
 uint64_t nsamp_ppg = 0;
 
+const char* aes_key = "seambp_67_key23b";
+mbedtls_aes_context aes;
 
 // ECG FIFO functions
 bool getSample(uint16_t& sample);
@@ -189,6 +194,11 @@ void setup(){
     i2c_lock = xSemaphoreCreateMutex();
     xTaskCreate(task_ecg_acquire, "ECGAcqTask", 4096, NULL, 19, &ecgAcqTask_h);
 
+    // Encryption init
+    mbedtls_aes_init(&aes);
+    mbedtls_aes_setkey_enc(&aes, (const unsigned char*)aes_key, 128);
+
+
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
@@ -208,6 +218,7 @@ void setup(){
         }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
+        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
@@ -309,12 +320,12 @@ void task_process(void* param){
                 }
             }
         }
-        // Here, notify task manager that we're done (Event bit clear) 
+        // Here, notify task manager that we're done (Event bit clear)
+        myECG.rpeak_state = WAKE;
         ecg_sleep();
         xQueueReset(ecgQueue_h); // Flush ECG queue
         digitalWrite(LED_BUILTIN, LOW);
         xEventGroupClearBits(sysEvent_h, PROCESSING_BIT);
-        
     }
 }
 
@@ -323,7 +334,10 @@ void task_ble(void* param){
     struct ble_packet incoming_ble_packet;
     // Fixed 3-byte manufacturing data for beacon. Mobile app reads all 3 every scan.
     // Filled asynchronously: BLE_ECG updates [0],[1]; BLE_HK updates [2].
-    uint8_t data_to_send[BLE_MFG_DATA_LEN] = { 0x00, 0x00, 0x00 };
+    uint8_t data_to_send[BLE_MFG_DATA_LEN] = {0,0,0};
+    uint8_t in_block[16] = {0};
+    uint8_t out_block[16] = {0};
+    uint8_t encrpyted_ble_data[BLE_MFG_DATA_LEN] = {0,0,0};
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
@@ -353,7 +367,12 @@ void task_ble(void* param){
                     data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
                 Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
-                advertising->setManufacturerData(data_to_send, BLE_MFG_DATA_LEN);
+                memcpy(in_block, data_to_send, 3);
+                mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
+                memcpy(encrpyted_ble_data, out_block, 3);
+                advertising->setManufacturerData(encrpyted_ble_data, BLE_MFG_DATA_LEN);
+                //Serial.printf("BLE TASK: Broadcasting encrypted BLE data: [HR:%u HRV=%u Bat=%u]\n", encrpyted_ble_data[0], encrpyted_ble_data[1], encrpyted_ble_data[2]);
+                // TAKE FIRST 3 BYTES
             }
             // TODO: also encrypt data before sending for final production
         }
@@ -473,6 +492,8 @@ void task_debug(void* param){
     uint64_t start_time;
     int32_t ecg_sample;
     uint16_t k = 0;
+    bool lop, lon;
+    bool asleep;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -481,20 +502,40 @@ void task_debug(void* param){
         }
         
         // Handle ECG
+        lop = digitalRead(PIN_LOP);
+        lon = digitalRead(PIN_LON);
         while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
-            myECG.update(ecg_sample);
-            if(myECG.ds_samp_ready){
-                myECG.ds_samp_ready = false;
-                ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
-                ecg_debug_json["ECG"] = myECG.ds_sample;
-                String ecg_data;
-                serializeJson(ecg_debug_json, ecg_data);
-                mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+            if(!lon && !lop){
+                myECG.update(ecg_sample);
+                if(myECG.ds_samp_ready){
+                    //Serial.printf("GETTING DS_SAMP NOW\n");
+                    myECG.ds_samp_ready = false;
+                    ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
+                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE || myECG.rpeak_state == WAKE) ? 0 : myECG.ds_sample;
+                    String ecg_data;
+                    serializeJson(ecg_debug_json, ecg_data);
+                    mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+                    if(myECG.ecg_features_ready){
+                        Serial.printf("Assembling feature json and sending over MQTT...\n");
+                        myECG.ecg_features_ready = false;
+                        String ecg_features;
+                        ecg_feature_json["rr_interval_ms"] = myECG.ECG_Features.rr_interval_ms;
+                        ecg_feature_json["r_peak_amplitude"] = myECG.ECG_Features.r_peak_amplitude;
+                        ecg_feature_json["baseline_amplitude"] = myECG.ECG_Features.baseline_amplitude;
+                        ecg_feature_json["heart_rate"] = myECG.ECG_Features.heart_rate;
+                        ecg_feature_json["hrv_ms"] = myECG.ECG_Features.hrv_ms;
+                        serializeJson(ecg_feature_json, ecg_features);
+                        mqtt_client.publish("seambp/uah/ecg_features", ecg_features.c_str());
+                    }
+                }
             }
         }   
-
         // Handle PPG
+<<<<<<< HEAD
         ppg_update();
+=======
+        //ppg_update();
+>>>>>>> a0c1ac6e66eff3c6ca51591bd23e134625e6f60b
         if(ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
@@ -503,11 +544,20 @@ void task_debug(void* param){
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+<<<<<<< HEAD
             ppg_debug_json["670/770nm"] = ppg_670.filteredSample[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
            // Serial.printf("Sending PPG to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+=======
+            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
+            String d_data;
+            serializeJson(ppg_debug_json, d_data);
+            //Serial.printf("Sending PPG to MQTT\n");
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+            
+>>>>>>> a0c1ac6e66eff3c6ca51591bd23e134625e6f60b
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));

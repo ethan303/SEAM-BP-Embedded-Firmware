@@ -1,12 +1,19 @@
 # File to hold running code on the Raspberry Pi gateway
-import paho.mqtt.client as mqtt
+import asyncio
+import aiomqtt
 
 BROKER = "10.86.24.213"
 PORT = 1883
 
-def write_to_csv(data):
-    # Writes transmitted data out to a CSV for testing
-    print("Hello world")
+async def mqtt_handler():
+    ''' Handles all MQTT traffic and tasks using aiomqtt '''
+    async with aiomqtt.Client(hostname=BROKER, port=PORT) as mqttclient:
+        print(f"SEAM-GATEWAY: Connected to MQTT broker at {BROKER}:{PORT}")
+        await mqttclient.subscribe("seambp/uah/ecg_wf")
+        await mqttclient.subscribe("seambp/uah/ppg_wf")
+        await mqttclient.subscribe("seambp/uah/ecg_features")
+        await mqttclient.subscribe("seambp/uah/ppg_features")
+    
 
 
 
@@ -14,8 +21,6 @@ def write_to_csv(data):
 
 
 if __name__ == "__main__":
-    broker = "192.168.1.159"
-    port = 1883
-
+    pass
 
 
