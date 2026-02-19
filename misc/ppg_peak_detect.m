@@ -1,123 +1,39 @@
-%% ppg_peak_detect.m
-%  Offline MATLAB replica of the PPG.cpp peak detection algorithm.
-%  Reads a CSV and runs the same state-machine as the embedded code.
+%% ppg_peak_detect.m  –  1:1 replica of PPG::detectPeak() for em_10mm_along.csv
 %
-%  Usage:
-%    1. Set csvFile to your data path
-%    2. Set wavelengthCol to choose which wavelength (4=950nm, 5=810nm, 6=670nm)
-%    3. Set preFiltered:
-%         true  -> debug CSV (data already LP-filtered via MQTT)
-%         false -> raw ADC CSV (apply LP filter first)
-%    4. Run the script. Sampling rate is auto-detected from CSV timestamps.
+%  CSV contains filteredSample[0] captured at 100 Hz (already LP-filtered
+%  on-device). No additional filtering is applied here.
+%
+%  Constants scaled from 250 Hz (C code) to 100 Hz (CSV):
+%    MIN_PEAK_INTERVAL_SAMPLES:  89 @ 250 Hz  ->  36 @ 100 Hz  (~360 ms)
+%    candidatePulseWidth >= 4 @ 250 Hz  ->  >= 2 @ 100 Hz  (~20 ms)
+%    PPG_DER_THRESHOLD:          signal-dependent, tuned below
 
 clear; clc; close all;
 
-%% ===================== USER CONFIG =====================
-csvFile        = '../gateway_src/exp1_10mm.csv';
-wavelengthCol  = 4;             % 4=950nm, 5=810nm, 6=670nm
-preFiltered    = false;         % true for MQTT debug CSV, false for raw ADC
+%% Read CSV  –  columns: [PPG Timestamp (ms), 950nm, 810nm, 670/770nm]
+scriptDir = fileparts(mfilename('fullpath'));
+data      = readtable(fullfile(scriptDir,'..','gateway_src','10mm_along','em_10mm_along.csv'));
+signal    = data{:, 2};       % 950nm
+N         = length(signal);
 
-% Set to [] for auto-threshold, or override manually
-PPG_DER_THRESHOLD = [];
+%% Constants (match PPG.cpp / PPG.h, scaled to 100 Hz)
+fs                        = 100;
+fsInterval                = 1000 / fs;           % 10 ms
+PPG_DER_THRESHOLD         = -100;                % tuned for this data
+MIN_PEAK_INTERVAL_SAMPLES = 36;                  % 89*(100/250) ≈ 36
+HISTORY_BUFFER_SIZE       = 1000;                % same as C code
+BACKWARD_SEARCH           = 50;                  % same as C code
 
-MIN_CANDIDATE_WIDTH       = 4;
-BACKWARD_SEARCH_RANGE     = 50;
-%% =======================================================
-
-%% Read CSV
-opts = detectImportOptions(csvFile, 'NumHeaderLines', 0);
-data = readtable(csvFile, opts);
-wavelengthNames = {'950nm', '810nm', '670/770nm'};
-wlName = wavelengthNames{wavelengthCol - 3};
-rawSignal = data{:, wavelengthCol};
-N = length(rawSignal);
-
-%% Auto-detect sampling rate from PPG timestamp column (column 3)
-ppgTimestamps = data{:, 3};
-dtVec = diff(ppgTimestamps);
-dtVec = dtVec(dtVec > 0);              % ignore zero/negative gaps
-medianDt = median(dtVec);              % median inter-sample interval (ms)
-fs = round(1000 / medianDt);
-fsInterval = 1000 / fs;                % ms per sample
-
-fprintf('=== PPG Peak Detection ===\n');
-fprintf('File: %s\n', csvFile);
-fprintf('Wavelength: %s | Samples: %d | Duration: %.1f s\n', wlName, N, N/fs);
-fprintf('Auto-detected sampling rate: %d Hz (median dt = %.1f ms)\n', fs, medianDt);
-fprintf('Signal range: [%.2f, %.2f]\n\n', min(rawSignal), max(rawSignal));
-
-% Scale MIN_PEAK_INTERVAL to the actual sampling rate (~356 ms refractory)
-MIN_PEAK_INTERVAL_SAMPLES = round(0.356 * fs);
-fprintf('MIN_PEAK_INTERVAL_SAMPLES = %d (356 ms at %d Hz)\n', MIN_PEAK_INTERVAL_SAMPLES, fs);
-
-t = (0:N-1)' / fs;         % time vector (seconds)
-
-%% LP Filter coefficients (28-tap, from PPG.h)
-B = [-0.002006653696, -0.005975075532, -0.003611062188,  0.01062607672,  0.01884616353, ...
-     -0.0009668574203, -0.02431140281, -0.000889534771,  0.04532999545,  0.0189374499, ...
-     -0.07443191856, -0.05996578187,   0.1688641608,     0.4258316755,   0.4258316755, ...
-      0.1688641608,  -0.05996578187,  -0.07443191856,    0.0189374499,   0.04532999545, ...
-     -0.000889534771, -0.02431140281, -0.0009668574203,  0.01884616353,  0.01062607672, ...
-     -0.003611062188, -0.005975075532, -0.002006653696];
-NB = length(B);
-
-%% Apply LP filter or skip
-if preFiltered
-    fprintf('Pre-filtered mode: skipping LP filter.\n');
-    filteredSignal = rawSignal;
-    WARMUP = 2;
-else
-    fprintf('Applying %d-tap LP filter...\n', NB);
-    lp_history = zeros(NB, 1);
-    filteredSignal = zeros(N, 1);
-    for n = 1:N
-        lp_history(2:end) = lp_history(1:end-1);
-        lp_history(1) = rawSignal(n);
-        filteredSignal(n) = sum(B(:) .* lp_history(:));
-    end
-    WARMUP = NB;
-end
-
-%% Derivative statistics (skip warmup)
-fullDeriv = [0; diff(filteredSignal)];
-validDeriv = fullDeriv(WARMUP+1:end);
-negDeriv = validDeriv(validDeriv < 0);
-
-fprintf('\n--- Derivative Statistics (after %d-sample warmup) ---\n', WARMUP);
-fprintf('  Min: %.4f | Max: %.4f | Std: %.4f\n', min(validDeriv), max(validDeriv), std(validDeriv));
-if ~isempty(negDeriv)
-    fprintf('  Neg percentiles: 5th=%.4f  25th=%.4f  50th=%.4f\n', ...
-        prctile(negDeriv, 5), prctile(negDeriv, 25), prctile(negDeriv, 50));
-end
-
-if isempty(PPG_DER_THRESHOLD)
-    minDeriv = min(validDeriv);
-    PPG_DER_THRESHOLD = 0.30 * minDeriv;
-    fprintf('  >> Auto-threshold = 30%% of min = %.4f\n', PPG_DER_THRESHOLD);
-else
-    fprintf('  >> Manual threshold: %.4f\n', PPG_DER_THRESHOLD);
-end
-
-crossings = sum(validDeriv <= PPG_DER_THRESHOLD);
-fprintf('  >> Samples below threshold: %d (%.1f%%)\n\n', crossings, 100*crossings/length(validDeriv));
-
-%% ==================== STATE MACHINE ====================
-HISTORY_BUFFER_SIZE = max(1250, 5*fs);  % at least 5 seconds of history
-filteredHistory   = zeros(HISTORY_BUFFER_SIZE, 1);
-derivativeHistory = zeros(HISTORY_BUFFER_SIZE, 1);
-timestampHistory  = zeros(HISTORY_BUFFER_SIZE, 1);
-historyWriteIdx   = 1;
-
-derivSignal  = zeros(N, 1);
-clampedStore = zeros(N, 1);
+%% Allocate  –  mirrors PPG class members
+filtDerivative    = [0, 0];                      % [current, previous] (clamped)
+filteredHistory   = zeros(HISTORY_BUFFER_SIZE,1);
+derivativeHistory = zeros(HISTORY_BUFFER_SIZE,1);
+historyTimestamps = zeros(HISTORY_BUFFER_SIZE,1);
+historyWriteIndex = 0;                           % 0-indexed like C
 
 INIT_PPG = 0;  SEARCH_PEAK_PPG = 1;  PEAK_CANDIDATE_PPG = 2;
-procState = INIT_PPG;
-numSamp = 0;
-
-filtDeriv_cur  = 0;
-filtDeriv_prev = 0;
-
+procState           = INIT_PPG;
+numSamp             = 0;
 candidatePulseWidth = 0;
 currentMaxDiff      = 0;
 indMaxDiff          = 0;
@@ -126,96 +42,103 @@ currentMaxSlopeVal  = 0;
 heartbeat           = false;
 pulseStartVal       = 0;
 lastPulseStartTime  = 0;
+numPulseStarts      = 0;
+numPulseEnds        = 0;
 
-% Diagnostic counters
-cnt_init_entry      = 0;
-cnt_candidate_entry = 0;
-cnt_candidate_short = 0;
-cnt_candidate_close = 0;
-cnt_candidate_ok    = 0;
-
-% Output storage
-pulseStarts = [];
+%% Output arrays
+derivStore = zeros(N,1);
+pulseStarts = [];   % [sample, time_ms, value]
 pulseMids   = [];
 pulseEnds   = [];
-completedPulses = [];
+features    = [];   % struct array
 
+%% Main loop  –  each iteration = one call to update() + detectPeak()
+%  signal(n) = filteredSample[0],  signal(n-1) = filteredSample[1]
 for n = 1:N
     numSamp = numSamp + 1;
-    timestamp_ms = numSamp * fsInterval;    % correct ms per sample at detected fs
+    timestamp = numSamp * fsInterval;
 
+    % --- detectPeak() ---
     if numSamp < 2, continue; end
 
-    rawDeriv = filteredSignal(n) - filteredSignal(n-1);
-    derivSignal(n) = rawDeriv;
+    % Compute derivative  (filtDerivative[1] = filtDerivative[0]; filtDerivative[0] = ...)
+    filtDerivative(2) = filtDerivative(1);
+    rawDeriv = signal(n) - signal(n-1);
 
-    filteredHistory(historyWriteIdx)   = filteredSignal(n);
-    derivativeHistory(historyWriteIdx) = rawDeriv;
-    timestampHistory(historyWriteIdx)  = timestamp_ms;
-    historyWriteIdx = mod(historyWriteIdx, HISTORY_BUFFER_SIZE) + 1;
+    % Write to circular history BEFORE clamping
+    idx = mod(historyWriteIndex, HISTORY_BUFFER_SIZE) + 1;   % 1-indexed MATLAB slot
+    filteredHistory(idx)   = signal(n);
+    derivativeHistory(idx) = rawDeriv;
+    historyTimestamps(idx) = timestamp;
+    historyWriteIndex      = historyWriteIndex + 1;          % keeps counting like C
 
-    filtDeriv_prev = filtDeriv_cur;
+    % Clamp positive derivatives to 0
     if rawDeriv > 0
-        filtDeriv_cur = 0;
+        filtDerivative(1) = 0;
     else
-        filtDeriv_cur = rawDeriv;
+        filtDerivative(1) = rawDeriv;
     end
-    clampedStore(n) = filtDeriv_cur;
+    derivStore(n) = rawDeriv;
 
     pulse_completed = false;
 
     switch procState
+        % ---- INIT_PPG ----
         case INIT_PPG
-            if filtDeriv_cur <= PPG_DER_THRESHOLD && filtDeriv_prev > PPG_DER_THRESHOLD
-                currentMaxDiff = filtDeriv_cur;
-                indMaxDiff = numSamp;
+            if filtDerivative(1) <= PPG_DER_THRESHOLD && filtDerivative(2) > PPG_DER_THRESHOLD
+                currentMaxDiff     = filtDerivative(1);
+                indMaxDiff         = numSamp;
                 candidatePulseWidth = 1;
-                currentMaxSlopeVal = filteredSignal(n);
+                currentMaxSlopeVal = signal(n);
                 procState = PEAK_CANDIDATE_PPG;
-                cnt_init_entry = cnt_init_entry + 1;
             end
 
+        % ---- SEARCH_PEAK_PPG ----
         case SEARCH_PEAK_PPG
-            if heartbeat && filtDeriv_cur >= 0 && filtDeriv_prev < 0
-                pulseEndTime = timestamp_ms;
-                pulseEnds(end+1, :) = [n, pulseEndTime, filteredSignal(n)];
-                if ~isempty(completedPulses)
-                    completedPulses(end).end_t    = pulseEndTime;
-                    completedPulses(end).end_idx  = n;
-                    completedPulses(end).width_ms = pulseEndTime - completedPulses(end).start_t;
-                    completedPulses(end).height   = pulseStartVal;
-                end
+            % Detect Pulse End
+            if heartbeat && filtDerivative(1) >= 0.0 && filtDerivative(2) < 0.0
+                pulseEndTime = historyTimestamps(mod(historyWriteIndex - 1, HISTORY_BUFFER_SIZE) + 1);
+                pulseEnds(end+1,:) = [n, pulseEndTime, signal(n)];
+                numPulseEnds = numPulseEnds + 1;
                 heartbeat = false;
                 pulse_completed = true;
+
+                if ~isempty(features)
+                    features(end).end_t   = pulseEndTime;
+                    features(end).end_idx = n;
+                    features(end).width   = pulseEndTime - features(end).start_t;
+                    features(end).height  = pulseStartVal;
+                end
             end
 
-            if filtDeriv_cur <= PPG_DER_THRESHOLD && filtDeriv_prev >= PPG_DER_THRESHOLD
-                indMaxDiff = numSamp;
-                currentMaxDiff = filtDeriv_cur;
-                currentMaxSlopeVal = filteredSignal(n);
+            % Detect maximum slope crossing
+            if filtDerivative(1) <= PPG_DER_THRESHOLD && filtDerivative(2) >= PPG_DER_THRESHOLD
+                indMaxDiff          = numSamp;
+                currentMaxDiff      = filtDerivative(1);
+                currentMaxSlopeVal  = signal(n);
                 candidatePulseWidth = 1;
                 procState = PEAK_CANDIDATE_PPG;
-                cnt_candidate_entry = cnt_candidate_entry + 1;
             end
 
+        % ---- PEAK_CANDIDATE_PPG ----
         case PEAK_CANDIDATE_PPG
-            if filtDeriv_cur <= PPG_DER_THRESHOLD
+            if filtDerivative(1) <= PPG_DER_THRESHOLD
                 candidatePulseWidth = candidatePulseWidth + 1;
-                if filtDeriv_cur <= currentMaxDiff
-                    currentMaxDiff = filtDeriv_cur;
-                    currentMaxSlopeVal = filteredSignal(n);
-                    indMaxDiff = numSamp;
+                if filtDerivative(1) <= currentMaxDiff
+                    currentMaxDiff     = filtDerivative(1);
+                    currentMaxSlopeVal = signal(n);
+                    indMaxDiff         = numSamp;
                 end
             else
-                if candidatePulseWidth >= MIN_CANDIDATE_WIDTH
-                    timeSinceLastMaxDiff = indMaxDiff - lastindMaxDiff;
-                    if timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0
-                        cnt_candidate_ok = cnt_candidate_ok + 1;
+                if candidatePulseWidth >= 2       % 4 @ 250Hz -> 2 @ 100Hz
+                    timeSinceLast = indMaxDiff - lastindMaxDiff;
+                    if timeSinceLast >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0
 
+                        % Backward search for pulse start (derivative >= 0)
                         samplesAgoStart = 0;
-                        startIndex = indMaxDiff;
-                        for k = 0:(BACKWARD_SEARCH_RANGE - 1)
-                            hIdx = mod(historyWriteIdx - k - 2, HISTORY_BUFFER_SIZE) + 1;
+                        startIndex      = indMaxDiff;
+                        for k = 0:BACKWARD_SEARCH-1
+                            hIdx = mod(historyWriteIndex - k - 1, HISTORY_BUFFER_SIZE) + 1;
                             if derivativeHistory(hIdx) >= 0.0
                                 samplesAgoStart = k;
                                 startIndex = numSamp - k;
@@ -224,149 +147,89 @@ for n = 1:N
                             end
                         end
 
-                        hIdxStart = mod(historyWriteIdx - samplesAgoStart - 2, HISTORY_BUFFER_SIZE) + 1;
-                        pulseStartTime = timestampHistory(hIdxStart);
-                        pulseStarts(end+1, :) = [startIndex, pulseStartTime, pulseStartVal];
+                        % Pulse start time
+                        hS = mod(historyWriteIndex - samplesAgoStart - 1, HISTORY_BUFFER_SIZE) + 1;
+                        pulseStartTime = historyTimestamps(hS);
+                        pulseStarts(end+1,:) = [startIndex, pulseStartTime, pulseStartVal];
+                        numPulseStarts = numPulseStarts + 1;
 
-                        rr_interval = 0;
-                        bpm = 0;
+                        % RR interval
+                        rr = 0; bpm = 0;
                         if lastPulseStartTime ~= 0
-                            rr_interval = pulseStartTime - lastPulseStartTime;
-                            if rr_interval > 0
-                                bpm = 60000 / rr_interval;
-                            end
+                            rr = pulseStartTime - lastPulseStartTime;
+                            if rr > 0, bpm = 60000 / rr; end
                         end
                         lastPulseStartTime = pulseStartTime;
 
+                        % Pulse mid time (timestamp at max slope)
                         samplesAgoMid = numSamp - indMaxDiff;
-                        hIdxMid = mod(historyWriteIdx - samplesAgoMid - 2, HISTORY_BUFFER_SIZE) + 1;
-                        pulseMidTime = timestampHistory(hIdxMid);
-                        pulseMids(end+1, :) = [indMaxDiff, pulseMidTime, currentMaxSlopeVal];
+                        hM = mod(historyWriteIndex - samplesAgoMid - 1, HISTORY_BUFFER_SIZE) + 1;
+                        pulseMidTime = historyTimestamps(hM);
+                        pulseMids(end+1,:) = [indMaxDiff, pulseMidTime, currentMaxSlopeVal];
 
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
 
-                        newPulse.start_t   = pulseStartTime;
-                        newPulse.mid_t     = pulseMidTime;
-                        newPulse.end_t     = 0;
-                        newPulse.width_ms  = 0;
-                        newPulse.height    = 0;
-                        newPulse.rr_ms     = rr_interval;
-                        newPulse.bpm       = bpm;
-                        newPulse.start_idx = startIndex;
-                        newPulse.mid_idx   = indMaxDiff;
-                        newPulse.end_idx   = 0;
-                        completedPulses = [completedPulses; newPulse];
-                    else
-                        cnt_candidate_close = cnt_candidate_close + 1;
+                        f.start_t   = pulseStartTime;
+                        f.mid_t     = pulseMidTime;
+                        f.end_t     = 0;
+                        f.start_idx = startIndex;
+                        f.mid_idx   = indMaxDiff;
+                        f.end_idx   = 0;
+                        f.width     = 0;
+                        f.height    = 0;
+                        f.rr        = rr;
+                        f.bpm       = bpm;
+                        features = [features; f];
                     end
-                else
-                    cnt_candidate_short = cnt_candidate_short + 1;
                 end
                 procState = SEARCH_PEAK_PPG;
             end
     end
 end
 
-%% Diagnostics
-nStarts = size(pulseStarts, 1);
-nMids   = size(pulseMids, 1);
-nEnds   = size(pulseEnds, 1);
-nComplete = 0;
-if ~isempty(completedPulses)
-    nComplete = sum([completedPulses.end_t] > 0);
-end
-
-fprintf('--- State Machine Diagnostics ---\n');
-fprintf('  INIT -> CANDIDATE entries:    %d\n', cnt_init_entry);
-fprintf('  SEARCH -> CANDIDATE entries:  %d\n', cnt_candidate_entry);
-fprintf('  Candidates rejected (width < %d): %d\n', MIN_CANDIDATE_WIDTH, cnt_candidate_short);
-fprintf('  Candidates rejected (interval < %d): %d\n', MIN_PEAK_INTERVAL_SAMPLES, cnt_candidate_close);
-fprintf('  Candidates CONFIRMED:         %d\n', cnt_candidate_ok);
-fprintf('  Pulse ends detected:          %d\n', nEnds);
-fprintf('  Completed pulses (start+end): %d\n\n', nComplete);
-
-%% Feature table
-if ~isempty(completedPulses)
-    fprintf('===== Detected Pulses (%s @ %d Hz) =====\n', wlName, fs);
-    fprintf('%-6s  %-12s  %-12s  %-12s  %-10s  %-12s  %-10s  %-8s\n', ...
-        '#', 'Start(ms)', 'Mid(ms)', 'End(ms)', 'Width(ms)', 'Height', 'RR(ms)', 'BPM');
-    fprintf('%s\n', repmat('-', 1, 95));
-    for i = 1:length(completedPulses)
-        p = completedPulses(i);
-        fprintf('%-6d  %-12.1f  %-12.1f  %-12.1f  %-10.1f  %-12.2f  %-10.1f  %-8.1f\n', ...
-            i, p.start_t, p.mid_t, p.end_t, p.width_ms, p.height, p.rr_ms, p.bpm);
-    end
-else
-    fprintf('!! No pulses detected. Check diagnostics above.\n');
-end
-
-%% ========================= PLOTS =========================
-figure('Name', sprintf('PPG Peak Detection - %s @ %dHz', wlName, fs), ...
-       'Position', [50 50 1400 900]);
-
-ax1 = subplot(4,1,1);
-if preFiltered
-    plot(t, rawSignal, 'b', 'LineWidth', 0.8);
-    title(sprintf('Input Signal (%s) [pre-filtered, LP skipped]', wlName));
-else
-    yyaxis left;
-    plot(t, rawSignal, 'Color', [0.7 0.7 0.7]);
-    ylabel('Raw');
-    yyaxis right;
-    plot(t, filteredSignal, 'b', 'LineWidth', 0.8);
-    ylabel('Filtered');
-    title(sprintf('Raw (gray) vs LP-Filtered (blue) - %s', wlName));
-end
-grid on;
-
-ax2 = subplot(4,1,2);
-plot(t, filteredSignal, 'b', 'LineWidth', 0.8); hold on;
-if ~isempty(pulseStarts)
-    scatter(t(pulseStarts(:,1)), pulseStarts(:,3), 80, 'g', '^', 'filled', ...
-        'DisplayName', sprintf('Pulse Start (%d)', nStarts));
-end
-if ~isempty(pulseMids)
-    scatter(t(pulseMids(:,1)), pulseMids(:,3), 80, 'r', 'v', 'filled', ...
-        'DisplayName', sprintf('Max Slope / Mid (%d)', nMids));
-end
-if ~isempty(pulseEnds)
-    scatter(t(pulseEnds(:,1)), pulseEnds(:,3), 80, 'm', 's', 'filled', ...
-        'DisplayName', sprintf('Pulse End (%d)', nEnds));
-end
-legend('Location', 'best');
-title(sprintf('Filtered Signal with Landmarks (threshold=%.4f, fs=%dHz)', PPG_DER_THRESHOLD, fs));
-ylabel('Amplitude'); grid on;
-
-ax3 = subplot(4,1,3);
-plot(t, derivSignal, 'b', 'LineWidth', 0.8); hold on;
-yline(PPG_DER_THRESHOLD, 'k--', sprintf('Threshold (%.4f)', PPG_DER_THRESHOLD), ...
-    'LineWidth', 1.5, 'LabelHorizontalAlignment', 'left');
-if ~isempty(pulseMids)
-    scatter(t(pulseMids(:,1)), derivSignal(pulseMids(:,1)), 80, 'r', 'v', 'filled');
-end
-title('Derivative of Filtered Signal');
-ylabel('dY/dN'); grid on;
-
-ax4 = subplot(4,1,4);
-if ~isempty(completedPulses)
-    rr_vals  = [completedPulses.rr_ms];
-    bpm_vals = [completedPulses.bpm];
-    valid = rr_vals > 0;
-    if any(valid)
-        midTimes = [completedPulses.mid_t] / 1000;
-        yyaxis left;
-        stem(midTimes(valid), rr_vals(valid), 'b', 'filled', 'MarkerSize', 4);
-        ylabel('RR Interval (ms)');
-        yyaxis right;
-        plot(midTimes(valid), bpm_vals(valid), 'r-o', 'MarkerSize', 4, 'LineWidth', 1.2);
-        ylabel('BPM');
-        legend('RR Interval', 'BPM', 'Location', 'best');
+%% Print results
+nP = length(features);
+fprintf('Detected %d pulses (%d completed)\n\n', nP, sum([features.end_t]>0));
+if nP > 0
+    fprintf('%-5s %-10s %-10s %-10s %-10s %-10s %-10s %-10s %-8s %-8s\n',...
+        '#','StartSamp','MidSamp','EndSamp','Start(ms)','Mid(ms)','End(ms)','Width(ms)','RR(ms)','BPM');
+    fprintf('%s\n', repmat('-',1,92));
+    for i = 1:nP
+        fprintf('%-5d %-10d %-10d %-10d %-10.0f %-10.0f %-10.0f %-10.0f %-8.0f %-8.1f\n',...
+            i, features(i).start_idx, features(i).mid_idx, features(i).end_idx,...
+            features(i).start_t, features(i).mid_t, features(i).end_t,...
+            features(i).width, features(i).rr, features(i).bpm);
     end
 end
-title('RR Intervals and Heart Rate');
-xlabel('Time (s)'); grid on;
 
-linkaxes([ax1 ax2 ax3], 'x');
-xlim([t(1) t(end)]);
-fprintf('\nDone. fs=%d Hz detected from CSV timestamps.\n', fs);
+%% Plots
+s = (1:N)';
+figure();
+
+ax1 = subplot(3,1,1);
+plot(s, signal, 'b'); hold on;
+if ~isempty(pulseStarts), scatter(pulseStarts(:,1), pulseStarts(:,3), 60,'g','^','filled'); end
+if ~isempty(pulseMids),   scatter(pulseMids(:,1),   pulseMids(:,3),   60,'r','v','filled'); end
+if ~isempty(pulseEnds),   scatter(pulseEnds(:,1),   pulseEnds(:,3),   60,'m','s','filled'); end
+legend('Signal','Start','Mid','End','Location','best');
+title('950nm with pulse landmarks'); ylabel('Amplitude'); xlabel('Sample'); grid on;
+
+ax2 = subplot(3,1,2);
+plot(s, derivStore, 'b'); hold on;
+yline(PPG_DER_THRESHOLD, 'k--', 'LineWidth',1.5);
+if ~isempty(pulseMids), scatter(pulseMids(:,1), derivStore(pulseMids(:,1)), 60,'r','v','filled'); end
+title('Derivative'); ylabel('dY/dN'); xlabel('Sample'); grid on;
+
+ax3 = subplot(3,1,3);
+if nP > 0
+    rr = [features.rr]; bp = [features.bpm]; v = rr > 0; mi = [features.mid_idx];
+    if any(v)
+        yyaxis left;  stem(mi(v), rr(v), 'b','filled','MarkerSize',4); ylabel('RR (ms)');
+        yyaxis right; plot(mi(v), bp(v), 'r-o','MarkerSize',4,'LineWidth',1.2); ylabel('BPM');
+        legend('RR','BPM','Location','best');
+    end
+end
+title('RR interval / BPM'); xlabel('Sample'); grid on;
+
+linkaxes([ax1 ax2],'x'); xlim([1 N]);

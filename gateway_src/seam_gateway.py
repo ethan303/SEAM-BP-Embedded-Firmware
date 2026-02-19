@@ -14,12 +14,6 @@ async def mqtt_handler():
         await mqttclient.subscribe("seambp/uah/ecg_features")
         await mqttclient.subscribe("seambp/uah/ppg_features")
     
-
-
-
-
-
-
 if __name__ == "__main__":
     pass
 

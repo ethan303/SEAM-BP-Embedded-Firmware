@@ -9,7 +9,7 @@
 #include "../lib/EventManager.h"
 #include "../lib/definitions.h"
 #include "Adafruit_MAX1704X.h"
-#include "../lib/ble_callbacks.h"
+//#include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
 #include "mbedtls/aes.h" // <- BLE beacon encryption
 
@@ -531,11 +531,7 @@ void task_debug(void* param){
             }
         }   
         // Handle PPG
-<<<<<<< HEAD
         ppg_update();
-=======
-        //ppg_update();
->>>>>>> a0c1ac6e66eff3c6ca51591bd23e134625e6f60b
         if(ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
@@ -544,20 +540,12 @@ void task_debug(void* param){
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-<<<<<<< HEAD
-            ppg_debug_json["670/770nm"] = ppg_670.filteredSample[0];
-            String d_data;
-            serializeJson(ppg_debug_json, d_data);
-           // Serial.printf("Sending PPG to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
-=======
             ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
             
->>>>>>> a0c1ac6e66eff3c6ca51591bd23e134625e6f60b
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -643,8 +631,8 @@ void ppg_update() {
         float input = (float)(raw_sample.val);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
+            //case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            //case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
         }
         if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
             //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
