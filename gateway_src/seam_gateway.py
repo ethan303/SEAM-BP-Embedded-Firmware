@@ -14,7 +14,7 @@ def write_to_csv(data):
 
 
 if __name__ == "__main__":
-    broker = "192.168.1.159"
+    broker = "10.86.24.213"
     port = 1883
 
 

@@ -11,6 +11,7 @@
 #include "Adafruit_MAX1704X.h"
 #include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
+#include "mbedtls/aes.h" // <- BLE beacon encryption
 
 const char* ntpServer = "pool.ntp.org";
 TaskHandle_t procTask_h;
@@ -68,6 +69,8 @@ PPG ppg_810;
 PPG ppg_670;
 uint64_t nsamp_ppg = 0;
 
+const unsigned char* aes_key = "seambp_67_key_ekrgthql";
+mbedtls_aes_context aes;
 
 // ECG FIFO functions
 bool getSample(uint16_t& sample);
@@ -188,6 +191,11 @@ void setup(){
     ecgQueue_h = xQueueCreate(30, sizeof(int32_t));
     i2c_lock = xSemaphoreCreateMutex();
     xTaskCreate(task_ecg_acquire, "ECGAcqTask", 4096, NULL, 19, &ecgAcqTask_h);
+
+    // Encryption init
+    mbedtls_aes_init(&aes);
+    mbedtls_aes_setkey_enc(&aes, aes_key, 128);
+
 
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
@@ -324,7 +332,10 @@ void task_ble(void* param){
     struct ble_packet incoming_ble_packet;
     // Fixed 3-byte manufacturing data for beacon. Mobile app reads all 3 every scan.
     // Filled asynchronously: BLE_ECG updates [0],[1]; BLE_HK updates [2].
-    uint8_t data_to_send[BLE_MFG_DATA_LEN] = { 0x00, 0x00, 0x00 };
+    uint8_t data_to_send[BLE_MFG_DATA_LEN] = {0,0,0};
+    uint8_t in_block[16] = {0};
+    uint8_t out_block[16] = {0};
+    uint8_t encrpyted_ble_data[BLE_MFG_DATA_LEN] = {0,0,0};
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
@@ -354,7 +365,11 @@ void task_ble(void* param){
                     data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
                 Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
-                advertising->setManufacturerData(data_to_send, BLE_MFG_DATA_LEN);
+                memcpy(in_block, data_to_send, 3);
+                mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
+                memcpy(encrpyted_ble_data, out_block, 3);
+                advertising->setManufacturerData(encrpyted_ble_data, BLE_MFG_DATA_LEN);
+                // TAKE FIRST 3 BYTES
             }
             // TODO: also encrypt data before sending for final production
         }
