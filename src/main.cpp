@@ -140,8 +140,6 @@ void IRAM_ATTR ecgRdyISR();
 void IRAM_ATTR ecgWakeISR();
 
 
-
-
 /*------- RTOS Tasks -------*/ 
 void task_manager(void*);       // Manages wakeups for events
 // -> Event tasks
@@ -156,7 +154,6 @@ void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin o
 // -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
 /*------- --------- -------*/ 
-
 
 
 void setup(){
@@ -404,6 +401,7 @@ void task_data_transmit(void* param){
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
             Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
         xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
@@ -550,6 +548,10 @@ void task_debug(void* param){
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
+}
+
+void transmit_data(){
+    /* Checks */
 }
 
 void sensor_init(){
