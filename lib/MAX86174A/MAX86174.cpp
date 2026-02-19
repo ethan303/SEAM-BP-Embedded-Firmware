@@ -94,7 +94,7 @@ void MAX86174::setup()
 
     // 810 nm -> on PD2 (PD2, so PPG2 with config): LED2_DRV, GET MEAS2_PPG2
     //#if SETUP == 2 // FOR 19 mm CONFIG WITH FLEXBOARD
-    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, LED4_DRV); // AMB = 0, DRVa = 1
+    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, LED2_DRV); // AMB = 0, DRVa = 1
     //#else 
     //writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, LED2_DRV); // AMB = 0, DRVa = 1
     //#endif

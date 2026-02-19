@@ -2,20 +2,22 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-extern char debug_mode; // From main.cpp
+//extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 extern SemaphoreHandle_t i2c_lock;
 
     float current_sample = 0;
     bool full = false;
 
-PPG::PPG() {
+PPG::PPG() : PPG("PPG") {}
+
+PPG::PPG(const char* name) : label(name) {
     // Create MAX86174 object
     // ppg_sensor = new MAX86174(5,18);     moved initialization to main function
 
     for (int i = 0; i < NB; i++) {
         lp_history[i] = 0;
-        lpfOutput[i] = 0;
+        filteredSample[i] = 0;
     }
 
     for(int i=0; i<3; i++){
@@ -60,31 +62,18 @@ PPG::PPG() {
     filtIndex = 0;
 }
 
-// can be removed later
-void PPG::begin() {
-    ppg_sensor->ppg_configuration = ppg_config; // Assign class object to external var from main.cpp
-    while(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
-        Serial.println("PPG sensor not found.");
-        delay(500);
-    }
-    ppg_sensor->setup();
-    #if DEBUG == 1
-    Serial.println("PPG module initialized.");
-    #endif
-}
-// -----------------------------------------------------
-
 void PPG::update(float input) {
-    static uint32_t current_time = millis();
     lpFilter(input);   // Apply low-pass filter
-    //detectPeak();  // Detect peaks in filtered signal
+    numSamp++;         // Track total samples processed
+    timestamp = (uint64_t)numSamp * 1000ULL / (uint64_t)fs;  // Derive timestamp from sample count and known sampling rate
+    detectPeak();      // Detect peaks in filtered signal
 }   
 
 void PPG::lpFilter(float input){
     // Shift history buffer (raw input samples)
     for (int i = NB - 1; i > 0; i--) {
         lp_history[i] = lp_history[i - 1];
-        lpfOutput[i] = lpfOutput[i - 1];
+        filteredSample[i] = filteredSample[i - 1];
     }
     lp_history[0] = input;
 
@@ -93,7 +82,7 @@ void PPG::lpFilter(float input){
     for (int i = 0; i < NB; i++) {
         sum += B[i] * lp_history[i];
     }
-    lpfOutput[0] = sum;
+    filteredSample[0] = sum;
 }
 
 void PPG::detectPeak() {
@@ -105,7 +94,15 @@ if (numSamp < 2) {
     // compute derivative
     filtDerivative[1] = filtDerivative[0];
     filtDerivative[0] = filteredSample[0] - filteredSample[1];
-    
+
+    // Write current sample data into circular history buffers (before clamping derivative)
+    filteredHistory[historyWriteIndex] = filteredSample[0];
+    derivativeHistory[historyWriteIndex] = filtDerivative[0];
+    historyTimestamps[historyWriteIndex] = timestamp;
+    historyWriteIndex = (historyWriteIndex + 1) % HISTORY_BUFFER_SIZE;
+    if (!historyInitialized && historyWriteIndex == 0) {
+        historyInitialized = true;
+    }
 
     // set all positive derivatives to 0
     if (filtDerivative[0] > 0) {
@@ -142,10 +139,7 @@ if (numSamp < 2) {
                 currentFeatures.pulse_endt = pulseEndTime;
                 
                 #if DEBUG == 1
-                    if(debug_mode == 'f'){
-                        Serial.printf("[DEBUG] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", postZeroCrossInd, pulseEndTime);
-                    }
-                
+                        Serial.printf("[DEBUG][%s] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", label, postZeroCrossInd, pulseEndTime);      
                 #endif
 
                 heartbeat = false;
@@ -225,12 +219,14 @@ if (numSamp < 2) {
                                 numSlopes++;
                             }
                             #if DEBUG == 1
-                           // Serial.printf("[DEBUG] Pulse Start detected at preZeroCrossIndex: %d, Start Time: %llu ms\n", preZeroCrossInd, pulseStartTime);
-                           // Serial.printf("[DEBUG] Pulse Mid detected at indMaxDiff: %d, Mid Time: %llu ms\n", indMaxDiff, currentPulseMidTime);
-                           // Serial.printf("Current RR Interval: %llu ms\n", current_rr_interval);
-                           // Serial.printf(">BPM: %.2f\n", (60000/current_rr_interval));
-                           // Serial.printf("PPG Max Slope: %.2f at Index: %d\n", maxDiff, indMaxDiff);
-                           // Serial.printf("PPG Max Slope Value: %.2f\n", currentMaxSlopeVal);
+                           Serial.printf("[DEBUG][%s] Pulse Start detected at preZeroCrossIndex: %d, Start Time: %llu ms\n", label, preZeroCrossInd, pulseStartTime);
+                           Serial.printf("[DEBUG][%s] Pulse Mid detected at indMaxDiff: %d, Mid Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
+                            if (current_rr_interval > 0) {
+                                Serial.printf("[%s] Current RR Interval: %llu ms\n", label, current_rr_interval);
+                                Serial.printf("[%s] >BPM: %.2f\n", label, 60000.0f / (float)current_rr_interval);
+                            }
+                            Serial.printf("[%s] PPG Max Slope: %.2f at Index: %d\n", label, maxDiff, indMaxDiff);
+                            Serial.printf("[%s] PPG Max Slope Value: %.2f\n", label, currentMaxSlopeVal);
                             #endif
                         
                    }
@@ -267,11 +263,11 @@ if (numSamp < 2) {
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
         
-            if(debug_mode == 'f'){ // Print features only if debug mode is feature
-                Serial.printf("[DEBUG] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
-                                currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
+            
+                Serial.printf("[DEBUG][%s] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
+                                label, currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
                                 currentFeatures.ppg_rr_int);
-            }
+            
         
         #endif
 
@@ -344,34 +340,3 @@ bool PPG::getPeakWindow(float* buffer) {
     return true;
 }
 
-void PPG::sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4){
-  msg[0] = 0x55; // Header
-
-
-  msg[1] = (uint8_t)(wl1 & 0xFF);
-  msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
-  msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
-  msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
-
-  msg[5] = (uint8_t)((wl2 & 0xFF));
-  msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
-  msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
-  msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
-
-  msg[9] = (uint8_t)((wl3 & 0xFF));
-  msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
-  msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
-  msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
-
-  msg[13] = (uint8_t)((wl4 & 0xFF));
-  msg[14] = (uint8_t)((wl4 >> 8) & 0xFF);
-  msg[15] = (uint8_t)((wl4 >> 16) & 0xFF);
-  msg[16] = (uint8_t)((wl4 >> 24) & 0xFF);
-
-
-  msg[SERIAL_LENGTH-1] = msg[1];
-  for(int i=2; i<SERIAL_LENGTH-1; i++){
-    msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
-  }
-  Serial.write(msg, SERIAL_LENGTH);
-}
