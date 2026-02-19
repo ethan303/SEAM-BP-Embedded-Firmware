@@ -128,17 +128,16 @@ int32_t ECG::detect_rpeak() {
     uint8_t good_diff_count;
     uint8_t wake_good_count;
 
-    #if DEBUG == 1
     // Periodic state report every 200 samples (~1 second at 200 Hz)
     if (nsamp_ds % 200 == 0) {
-        const char* stateStr = (rpeak_state == INIT) ? "INIT" :
-                               (rpeak_state == LEARNING) ? "LEARNING" :
-                               (rpeak_state == SEARCH_PEAK) ? "SEARCH_PEAK" :
-                               (rpeak_state == WAKE) ? "WAKE" : "UNSTABLE";
-        Serial.printf("[ECG DEBUG] State: %s | nsamp_ds=%lu | z[0]=%d | spkf=%d | npkf=%d | peakf=%d\n",
-                      stateStr, nsamp_ds, rp_z[0], spkf, npkf, peakf);
+        // const char* stateStr = (rpeak_state == INIT) ? "INIT" :
+        //                        (rpeak_state == LEARNING) ? "LEARNING" :
+        //                        (rpeak_state == SEARCH_PEAK) ? "SEARCH_PEAK" :
+        //                        (rpeak_state == WAKE) ? "WAKE" : "UNSTABLE";
+        // Serial.printf("[ECG DEBUG] State: %s | nsamp_ds=%lu | z[0]=%d | spkf=%d | npkf=%d | peakf=%d\n",
+        //               stateStr, nsamp_ds, rp_z[0], spkf, npkf, peakf);
     }
-    #endif
+
 
     switch(rpeak_state){
         // Precondition that buffers and filters are intialized
@@ -272,11 +271,12 @@ int32_t ECG::detect_rpeak() {
                 spkf = 0.125*avg_rr_val + 0.875*spkf;
                 peakf = npkf + (spkf-npkf)*0.5f;
                 
-                Serial.printf("New RR Thresholds: \n");
-                Serial.print("rr_low: "); Serial.println(rr_low);
-                Serial.print("rr_high: "); Serial.println(rr_high);
-                Serial.print("rr_missed: "); Serial.println(rr_missed);
-
+                #if DEBUG == 1
+                    Serial.printf("New RR Thresholds: \n");
+                    Serial.print("rr_low: "); Serial.println(rr_low);
+                    Serial.print("rr_high: "); Serial.println(rr_high);
+                    Serial.print("rr_missed: "); Serial.println(rr_missed);
+                #endif
                 extract_features(RR_int, RP_RAW_PEAK_INDEX + missed_offset);
 
                 rp_max_candidate = -99999;
@@ -347,11 +347,13 @@ int32_t ECG::detect_rpeak() {
                                 spkf = 0.125*rp_value + 0.875*spkf; // Update signal peak threshold
                                 peakf = npkf + (spkf-npkf)*0.5f;
 
-                                Serial.printf("New RR Thresholds: \n");
-                                Serial.print("rr_low: "); Serial.println(rr_low);
-                                Serial.print("rr_high: "); Serial.println(rr_high);
-                                Serial.print("rr_missed: "); Serial.println(rr_missed);
-                                for(int i = RP_LENGTH-1; i > 0; i--){ // Update detected peaks
+                                #if DEBUG == 1
+                                    Serial.printf("New RR Thresholds: \n");
+                                    Serial.print("rr_low: "); Serial.println(rr_low);
+                                    Serial.print("rr_high: "); Serial.println(rr_high);
+                                    Serial.print("rr_missed: "); Serial.println(rr_missed);
+                                #endif
+                                    for(int i = RP_LENGTH-1; i > 0; i--){ // Update detected peaks
                                     rp_buf[i].peak_val = rp_buf[i-1].peak_val;
                                     rp_buf[i].peak_time = rp_buf[i-1].peak_time;
                                 }

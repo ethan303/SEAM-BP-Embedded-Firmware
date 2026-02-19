@@ -69,7 +69,7 @@ PPG ppg_810;
 PPG ppg_670;
 uint64_t nsamp_ppg = 0;
 
-const unsigned char* aes_key = "seambp_67_key_ekrgthql";
+const char* aes_key = "seambp_67_key23b";
 mbedtls_aes_context aes;
 
 // ECG FIFO functions
@@ -194,7 +194,7 @@ void setup(){
 
     // Encryption init
     mbedtls_aes_init(&aes);
-    mbedtls_aes_setkey_enc(&aes, aes_key, 128);
+    mbedtls_aes_setkey_enc(&aes, (const unsigned char*)aes_key, 128);
 
 
     #if DEBUG
@@ -318,12 +318,12 @@ void task_process(void* param){
                 }
             }
         }
-        // Here, notify task manager that we're done (Event bit clear) 
+        // Here, notify task manager that we're done (Event bit clear)
+        myECG.rpeak_state = WAKE;
         ecg_sleep();
         xQueueReset(ecgQueue_h); // Flush ECG queue
         digitalWrite(LED_BUILTIN, LOW);
         xEventGroupClearBits(sysEvent_h, PROCESSING_BIT);
-        
     }
 }
 
@@ -369,6 +369,7 @@ void task_ble(void* param){
                 mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
                 memcpy(encrpyted_ble_data, out_block, 3);
                 advertising->setManufacturerData(encrpyted_ble_data, BLE_MFG_DATA_LEN);
+                //Serial.printf("BLE TASK: Broadcasting encrypted BLE data: [HR:%u HRV=%u Bat=%u]\n", encrpyted_ble_data[0], encrpyted_ble_data[1], encrpyted_ble_data[2]);
                 // TAKE FIRST 3 BYTES
             }
             // TODO: also encrypt data before sending for final production
@@ -530,6 +531,7 @@ void task_debug(void* param){
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+            
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));

@@ -204,7 +204,7 @@ class MqttThread(QThread): # QThread derived class
             incoming_ecg = message.payload.decode('utf-8') # Decode as string first
             data_ecg_dict = json.loads(incoming_ecg)  # Convert to python dict
             self.data_signal.emit(data_ecg_dict) # emit the copied payload array (so we can erase the original)
-        else:
+        elif message.topic == "seambp/uah/debug_ppg":
             # Else, received on PPG debug topic
             try:
                 incoming_ppg = message.payload.decode('utf-8') # Decode as string first
@@ -212,6 +212,15 @@ class MqttThread(QThread): # QThread derived class
                 self.data_signal.emit(data_ppg_dict) # EMIT dictionary to be received by UI SLOT
             except json.JSONDecodeError:
                 print(f"Received non-JSON message from '{message.topic}'")
+        elif message.topic == "seambp/uah/ecg_features":
+            # Handle incoming feature data
+            incoming_ecg_features = message.payload.decode('utf-8') # Decode as string
+            ecg_feat_dict = json.loads(incoming_ecg_features)  # Convert to python dict
+            self.data_signal.emit(ecg_feat_dict) # Send feature dict to UI thread
+            pass
+        elif message.topic == "seambp/uah/ppg_features":
+            # Handle incoming feature data
+            pass
 
 
 
