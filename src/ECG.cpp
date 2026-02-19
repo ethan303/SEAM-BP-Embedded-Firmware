@@ -481,6 +481,7 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     Serial.printf("Baseline Amplitude: %d\n", ECG_Features.baseline_amplitude);
     Serial.printf("Heart Rate (bpm): %d\n", ECG_Features.heart_rate);
     Serial.printf("Heart Rate Variability (ms): %.1f\n", ECG_Features.hrv_ms);
+    ecg_features_ready = true;
 
     // ALL FEATURES EXTRACTED
     // Send over BLE beacon (given that BLE task awake)

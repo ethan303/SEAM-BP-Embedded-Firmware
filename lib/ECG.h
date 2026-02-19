@@ -27,6 +27,7 @@ struct ecg_features {
     void reset(); // re-anchor: clear all buffers and restart state machine from INIT
     void update(int32_t); // update the ECG data
     bool ecg_debug_ready;
+    bool ecg_features_ready;
 
 
 
@@ -68,14 +69,14 @@ private:
   void update_baseline(); // update the baseline in 50 sample windows for motion artifact detection
 
 
-// ---------- Sampling / timing ----------
+// Sampling/timing
 
-    volatile uint64_t nsamp = 0;
+  volatile uint64_t nsamp = 0;
 
-    const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
-    const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
+  const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
+  const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms
 
-// ---------- Raw / filtered signals (1 kHz oversampled) ----------
+// Raw / filtered signals (1 kHz oversampled)
   float raw_buf[HF_LPF_L]; // History buffer for FIR anti-alias LPF
   float ecg_hf_lpf_buf[HF_LPF_L];
   float ecg_data_buf[HF_LPF_L];
@@ -83,14 +84,14 @@ private:
   int64_t ds_sum = 0;
 
 
-// ---------- Baseline (1 kHz domain) ----------
+// Baseline (1 kHz domain)
   float baseline; // Baseline value
   float sum_baseline = 0; // Sum for moving average
   uint16_t n_baseline = 0; // Counts up to 50 for window
   int32_t bl_diff_history[5];
 
 
-// ---------- HRV ----------
+//  HRV
   int32_t hrv_buf[HRV_WIN]; // Keep larger history here
   uint32_t hrv_idx = 0;
   uint8_t hrv_count = 0;

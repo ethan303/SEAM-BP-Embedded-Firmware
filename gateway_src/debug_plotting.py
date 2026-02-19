@@ -34,14 +34,26 @@ class DebugWindow(QMainWindow):
         self.buffer_ecg = np.zeros(WINDOW_SIZE)
         self.buffer_950 = np.zeros(WINDOW_SIZE)
         self.buffer_810  = np.zeros(WINDOW_SIZE)
-        self.buffer_670_770 = np.zeros(WINDOW_SIZE)
+        self.buffer_670 = np.zeros(WINDOW_SIZE)
 
         self.csv_buf_ecg = []
         self.csv_buf_950 = []
         self.csv_buf_810 = []
-        self.csv_buf_670_770 = []
+        self.csv_buf_670 = []
         self.timestamp_ecg = []
         self.timestamp_ppg = []
+
+        # ------ ECG Feature Variables (for display in this script) ------
+        self.rr_interval_ms = None
+        self.r_peak_amplitude = None
+        self.baseline_amplitude = None
+        self.heart_rate = None
+        self.hrv_ms = None
+        self.csv_buf_rrint = []
+        self.csv_buf_rpeak = []
+        self.csv_buf_bl = []
+        self.csv_buf_hr = []
+        self.csv_buf_hrv = []
 
         # 4. Setup Graphs
         self.setup_plots()
@@ -53,7 +65,8 @@ class DebugWindow(QMainWindow):
         print("Writing debug data to file " + csv_filename)
         with open(csv_filename, 'w', newline='') as csvfile:
             csv_writer = csv.writer(csvfile, delimiter=',')
-            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670/770nm"])
+            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670", "RR Interval (ms)"
+                               + "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)"])
             # Align by index; use empty string when a stream has no sample at this index (keeps 6 columns per row)
             n_ecg = len(self.csv_buf_ecg)
             n_ppg = len(self.csv_buf_950)
@@ -66,14 +79,16 @@ class DebugWindow(QMainWindow):
                 ts_ppg = self.timestamp_ppg[i] if i < n_ppg else ""
                 p950 = self.csv_buf_950[i] if i < n_ppg else ""
                 p810 = self.csv_buf_810[i] if i < n_ppg else ""
-                p670 = self.csv_buf_670_770[i] if i < n_ppg else ""
-                csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670])
+                p670 = self.csv_buf_670[i] if i < n_ppg else ""
+                rrint_ecg = self.csv_buf_rrint[i] if i < len(self.csv_buf_rrint) else ""
+                rp_amp_ecg = self.csv_buf_rpeak[i] if i < len(self.csv_buf_rpeak) else ""
+                bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
+                hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
+                hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
+
+                csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg, hr_ecg, hrv_ecg])
             
         print("Wrote data to file -> ", csv_filename)
-
-            
-
-
 
 
     def setup_plots(self):
@@ -98,31 +113,54 @@ class DebugWindow(QMainWindow):
         self.p_810 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL2 (810nm)")
         self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=1.5)) #  Green
 
-        self.p_670_770 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670/770nm)")
-        self.curve_670_770 = self.p_670_770.plot(pen=pg.mkPen("#E2120B", width=1.5)) # Red
+        self.p_670 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670nm)")
+        self.curve_670 = self.p_670.plot(pen=pg.mkPen("#E2120B", width=1.5)) # Red
 
         # Link X-Axes: Zooming ECG zooms everything else
         # self.p_950.setXLink(self.p_ecg)
         # self.p_850.setXLink(self.p_ecg)
         # self.p_810.setXLink(self.p_ecg)
-        # self.p_670_770.setXLink(self.p_ecg)
+        # self.p_670.setXLink(self.p_ecg)
 
         self.p_ecg.enableAutoRange(axis='y')
         self.p_950.enableAutoRange(axis='y')
         self.p_810.enableAutoRange(axis='y')
-        self.p_670_770.enableAutoRange(axis='y')
+        self.p_670.enableAutoRange(axis='y')
 
     @pyqtSlot(dict)
     def update_data_slot(self, packet):
         """
         Slot function, reads and updates UI
         Expected packet on 'seambp/uah/debug_ecg: {"ECG timestamp (ms): <VAL>", "ECG": <VAL>}
-        Expected packet on 'seambp/uah/debug_ppg: { "PPG timestamp (ms): <VAL>", 950nm" : <VAL>, "810nm" : <VAL>, "670/770nm" : <VAL>}
+        Expected packet on 'seambp/uah/debug_ppg: { "PPG timestamp (ms): <VAL>", 950nm" : <VAL>, "810nm" : <VAL>, "670nm" : <VAL>}
+        Expected packet on 'seambp/uah/ecg_features: {"rr_interval_ms": <VAL>, "r_peak_amplitude": <VAL>, "baseline_amplitude": <VAL>, "heart_rate": <VAL>, "hrv_ms": <VAL>} 
         """
         self.ptr += 1 # update sample count every time
+        if "rr_interval_ms" not in packet:
+            # set csv buffers to empty string for non-feature packets (ensures alignment in CSV)
+            # so that timestamps align
+            self.csv_buf_rrint.append("")
+            self.csv_buf_rpeak.append("")
+            self.csv_buf_bl.append("")
+            self.csv_buf_hr.append("")
+            self.csv_buf_hrv.append("")
+
+        if "rr_interval_ms" in packet:
+            # This is an ECG feature packet, handle accordingly (display for view on UI)
+            self.rr_interval_ms = packet.get("rr_interval_ms", None) # set no default value
+            self.r_peak_amplitude = packet.get("r_peak_amplitude", None)
+            self.baseline_amplitude = packet.get("baseline_amplitude", None)
+            self.heart_rate = packet.get("heart_rate", None)
+            self.hrv_ms = packet.get("hrv_ms", None)
+            self.csv_buf_rrint.append(self.rr_interval_ms)
+            self.csv_buf_rpeak.append(self.r_peak_amplitude)
+            self.csv_buf_bl.append(self.baseline_amplitude)
+            self.csv_buf_hr.append(self.heart_rate)
+            self.csv_buf_hrv.append(self.hrv_ms)
+            print(f"Received feature packet: RR Interval (ms): {self.rr_interval_ms}, R Peak Amplitude: {self.r_peak_amplitude}, "
+                  + f"Baseline Amplitude: {self.baseline_amplitude}, Heart Rate: {self.heart_rate}, HRV (ms): {self.hrv_ms}")
+
         if "ECG" in packet:
-            
-            
             # Roll ECG buffer
             self.buffer_ecg[:-1] = self.buffer_ecg[1:]
 
@@ -140,16 +178,16 @@ class DebugWindow(QMainWindow):
             # Roll PPG buffers
             self.buffer_950[:-1] = self.buffer_950[1:]
             self.buffer_810[:-1] = self.buffer_810[1:]
-            self.buffer_670_770[:-1] = self.buffer_670_770[1:]
+            self.buffer_670[:-1] = self.buffer_670[1:]
 
             # Insert new val
             # Using .get() ensures we don't crash if a key is missing (defaults to last known or 0)
             self.buffer_950[-1] = packet.get('950nm', 0)
             self.buffer_810[-1] = packet.get('810nm', 0)
-            self.buffer_670_770[-1] = packet.get('670/770nm', 0)
+            self.buffer_670[-1] = packet.get('670nm', 0)
             self.csv_buf_950.append(self.buffer_950[-1])
             self.csv_buf_810.append(self.buffer_810[-1])
-            self.csv_buf_670_770.append(self.buffer_670_770[-1])
+            self.csv_buf_670.append(self.buffer_670[-1])
             self.timestamp_ppg.append(packet.get('PPG timestamp (ms)', 0))
 
 
@@ -162,7 +200,7 @@ class DebugWindow(QMainWindow):
             
             self.curve_950.setData(self.buffer_950)
             self.curve_810.setData(self.buffer_810)
-            self.curve_670_770.setData(self.buffer_670_770)
+            self.curve_670.setData(self.buffer_670)
         
         # Optional: Update status text every 100 samples to verify liveness
         if self.ptr % 100 == 0:
@@ -176,8 +214,10 @@ class MqttThread(QThread): # QThread derived class
         super().__init__()
         self.broker = "10.86.24.213"
         self.port = 1883
-        self.topic_ppg = "seambp/uah/debug_ppg"
-        self.topic_ecg = "seambp/uah/debug_ecg"
+        self.topic_ppg_wf = "seambp/uah/debug_ppg"
+        self.topic_ecg_wf = "seambp/uah/debug_ecg"
+        self.topic_ecg_features = "seambp/uah/ecg_features"
+        self.topic_ppg_features = "seambp/uah/ppg_features"
 
 
         # MQTT definitions
@@ -193,10 +233,14 @@ class MqttThread(QThread): # QThread derived class
     def on_connect(self, client, userdata, flags, rc):
         # Once connected, call subscribe to topic for debugging
         print(f"Connected with result code {rc}")
-        self.client.subscribe(self.topic_ppg)
-        self.client.subscribe(self.topic_ecg)
-        print(f"Subscribed to topic: {self.topic_ppg}")
-        print(f"Subscribed to topic: {self.topic_ecg}")
+        self.client.subscribe(self.topic_ppg_wf)
+        self.client.subscribe(self.topic_ecg_wf)
+        self.client.subscribe(self.topic_ppg_features)
+        self.client.subscribe(self.topic_ecg_features)
+        print(f"Subscribed to topic: {self.topic_ppg_wf}")
+        print(f"Subscribed to topic: {self.topic_ecg_wf}")
+        print(f"Subscribed to topic: {self.topic_ecg_features}")
+        print(f"Subscribed to topic: {self.topic_ppg_features}")
 
     def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic
@@ -214,10 +258,10 @@ class MqttThread(QThread): # QThread derived class
                 print(f"Received non-JSON message from '{message.topic}'")
         elif message.topic == "seambp/uah/ecg_features":
             # Handle incoming feature data
+            print(f"Received message on ECG features topic")
             incoming_ecg_features = message.payload.decode('utf-8') # Decode as string
             ecg_feat_dict = json.loads(incoming_ecg_features)  # Convert to python dict
             self.data_signal.emit(ecg_feat_dict) # Send feature dict to UI thread
-            pass
         elif message.topic == "seambp/uah/ppg_features":
             # Handle incoming feature data
             pass

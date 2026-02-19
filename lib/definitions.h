@@ -2,7 +2,7 @@
 #define DEF_H
 
 
-#define DEBUG 0
+#define DEBUG 1
 #define SLEEP 0
 
 // Common I2C bus pins (for both sensors)

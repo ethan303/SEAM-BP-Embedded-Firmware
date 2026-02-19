@@ -29,6 +29,8 @@ SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
 JsonDocument ecg_debug_json;
+JsonDocument ecg_feature_json;
+JsonDocument ppg_feature_json;
 
 esp_pm_config_esp32s3_t pm_config = {
     .max_freq_mhz = 80,
@@ -513,6 +515,18 @@ void task_debug(void* param){
                     String ecg_data;
                     serializeJson(ecg_debug_json, ecg_data);
                     mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+                    if(myECG.ecg_features_ready){
+                        Serial.printf("Assembling feature json and sending over MQTT...\n");
+                        myECG.ecg_features_ready = false;
+                        String ecg_features;
+                        ecg_feature_json["rr_interval_ms"] = myECG.ECG_Features.rr_interval_ms;
+                        ecg_feature_json["r_peak_amplitude"] = myECG.ECG_Features.r_peak_amplitude;
+                        ecg_feature_json["baseline_amplitude"] = myECG.ECG_Features.baseline_amplitude;
+                        ecg_feature_json["heart_rate"] = myECG.ECG_Features.heart_rate;
+                        ecg_feature_json["hrv_ms"] = myECG.ECG_Features.hrv_ms;
+                        serializeJson(ecg_feature_json, ecg_features);
+                        mqtt_client.publish("seambp/uah/ecg_features", ecg_features.c_str());
+                    }
                 }
             }
         }   
@@ -526,7 +540,7 @@ void task_debug(void* param){
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-            ppg_debug_json["670/770nm"] = ppg_670.filteredSample[0];
+            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
