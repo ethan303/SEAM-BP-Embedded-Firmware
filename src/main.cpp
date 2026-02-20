@@ -91,6 +91,7 @@ void IRAM_ATTR ecgTimerAcq();
 void task_process(void*);
 void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_ppg_acq(void*);       // Dedicated PPG FIFO drain at 100 Hz
 void task_ecg_acq(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
 
 ECG myECG;
@@ -202,21 +203,22 @@ void setup(){
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
-        WiFi.begin(ssid, password);
-        Serial.print("SETUP: Connecting to WiFi.");
-        while (WiFi.status() != WL_CONNECTED) {
-            delay(500);
-            Serial.print(".");
-        }
-        Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
-        mqtt_client.connect("SEAM-BP-DebugClient");
-        delay(2000);
-        if(mqtt_client.connected()){
-            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
-        } else {
-            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
-        }
+        // WiFi.begin(ssid, password);
+        // Serial.print("SETUP: Connecting to WiFi.");
+        // while (WiFi.status() != WL_CONNECTED) {
+        //     delay(500);
+        //     Serial.print(".");
+        // }
+        // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        // mqtt_client.connect("SEAM-BP-DebugClient");
+        // delay(2000);
+        // if(mqtt_client.connected()){
+        //     Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+        // } else {
+        //     Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+        // }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
+        xTaskCreate(task_ppg_acq, "PPGAcqTask", 2048, NULL, 18, NULL);  // High priority, 100 Hz FIFO drain
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
         xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
@@ -487,6 +489,14 @@ void IRAM_ATTR ecgWakeISR(){
 }
 
 
+void task_ppg_acq(void* param) {
+    // Dedicated task to drain PPG FIFO at 100 Hz (every 10 ms)
+    for (;;) {
+        ppg_update();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 void task_debug(void* param){
     // Task that is only awoken to assemble JSON and send over MQTT
     uint64_t start_time;
@@ -494,6 +504,8 @@ void task_debug(void* param){
     uint16_t k = 0;
     bool lop, lon;
     bool asleep;
+    static uint32_t last_ppg_rate_check_ms = 0;
+    static uint32_t last_ppg_numSamp = 0;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -530,8 +542,24 @@ void task_debug(void* param){
                 }
             }
         }   
-        // Handle PPG
-        ppg_update();
+        // PPG acquisition handled by task_ppg_acq at 100 Hz
+        // Wall-clock sample rate check every 5 seconds
+        {
+            uint32_t now_ms = millis();
+            uint32_t samp = ppg_950.getNumSamp();
+            if (last_ppg_rate_check_ms != 0 && (now_ms - last_ppg_rate_check_ms) >= 5000) {
+                uint32_t elapsed_ms = now_ms - last_ppg_rate_check_ms;
+                uint32_t samples_elapsed = samp - last_ppg_numSamp;
+                float rate_hz = (samples_elapsed > 0) ? (1000.0f * samples_elapsed / elapsed_ms) : 0.0f;
+                Serial.printf("PPG RATE CHECK: %u samples in %u ms = %.1f Hz (expected %d Hz)\n",
+                    samples_elapsed, elapsed_ms, rate_hz, PPG_SAMPLE_RATE_HZ);
+                last_ppg_rate_check_ms = now_ms;
+                last_ppg_numSamp = samp;
+            } else if (last_ppg_rate_check_ms == 0) {
+                last_ppg_rate_check_ms = now_ms;
+                last_ppg_numSamp = samp;
+            }
+        }
         if(ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
@@ -631,8 +659,8 @@ void ppg_update() {
         float input = (float)(raw_sample.val);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
         }
         if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
             //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
