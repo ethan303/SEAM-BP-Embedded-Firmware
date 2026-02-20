@@ -15,11 +15,10 @@ struct PPG_Features {
     int32_t ppg_hr;      // ppg heart rate (BPM)
     uint64_t ppg_rr_int;    // ppg RR interval (ms)
     uint64_t pulse_st;   // pulse start time (ms)
-    uint64_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope time
+    uint64_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope times
     uint64_t pulse_endt; // pulse end time (ms)
     uint64_t pulse_height;  // Amplitude from start to peak
     uint64_t pulse_width;   // Width from start to end (ms)
-    float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
 // Peak detection constants
