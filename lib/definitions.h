@@ -35,7 +35,8 @@
 #define PROCESSING_BIT      (1 << 4)
 #define BLE_BIT             (1 << 5)
 
-#define BASELINE_UNSTABLE_THRESH 2500000
+#define BASELINE_UNSTABLE_THRESH_ECG 2500000
+#define BASELINE_UNSTABLE_THRESH_PPG 20000 // NEED TO CHANGE THIS
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor
@@ -43,11 +44,13 @@
 
 #define HRV_WIN 20
 #define RAW_WINDOW_SIZE 400 // 2s at 200Hz (raw buf size x)
-#define BASELINE_WINDOW 50  // window size for baseline (mean), non-circular
+#define BASELINE_WINDOW_ECG 50  // window size for baseline (mean), non-circular
 // ------------------------------------------------------------
 
 // PPG
 #define NBMAX 28
+
+#define BASELINE_WINDOW_PPG 25
 
 // BLE UUIDs
 #define SERVICE_UUID        "6e400001-b5a3-f393-e0a9-e50e24dcca9e"

@@ -20,6 +20,10 @@ struct PPG_Features {
     float ppg_hrv;
 };
 
+// Peak detection constants
+#define MIN_PEAK_INTERVAL_SAMPLES 36   // Minimum interval between peaks (~360 ms at 100 Hz)
+#define MAX_BL_WINDOW 50
+
 #define NBMAX 28
 #define NA 3
 #define PPG_SAMPLE_RATE_HZ 100
@@ -43,6 +47,35 @@ public:
     float lp_history[NBMAX];
     float filteredSample[NBMAX];
     float filtDerivative[NA];
+    
+    // Initialization
+    static void begin();                    // initialize the PPG module
+    
+    // Main update loop
+    void update(float);                          // update the PPG data
+    
+    // Window capture functions
+    bool getPeakWindow(float* buffer);      // Copy the peak window to provided buffer
+    void capturePeakWindow();
+
+    void sendWindow();
+    
+    void update_baseline();
+
+    // Driver wrappers
+    uint16_t checkSamples();
+    bool empty();
+    void readSample();
+
+
+
+  bool fullWindowReady;     // public so main can access
+  bool features_ready = false;  // set when pulse detected, cleared when features sent
+  PPG_Features currentFeatures;  // latest features (updated when peak detected)
+  void sendfiltSamp();
+
+  void lpFilter(float);
+  float bl_window_size = 50;
 
     const uint16_t NB = NBMAX;
     float B[NBMAX] = {
@@ -70,6 +103,49 @@ private:
 
     enum ProcStateECG { INIT_PPG, SEARCH_PEAK_PPG, PEAK_CANDIDATE_PPG } procState;
 
+
+
+    // ---------- Window Buffers ----------
+static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
+static const uint16_t PRE_PEAK = 62;         // Samples before the peak
+
+float windowBuffer[WINDOW_SIZE];              // Circular buffer for the sliding window
+uint16_t windowIndex = 0;                     // Current index in the circular buffer
+bool windowSend = false;                      // Flag to indicate if window is ready to send
+float peakWindow[WINDOW_SIZE];                // Output window around detected peak
+volatile bool capturingWindow = false;        // Flag to pause writes during window capture
+float fiveSecWindow[1250];                    // Full 5 second window buffer
+uint16_t fiveSecIndex;                        // current index in 5 second buffer                    
+
+    // ---------- History Buffers (Circular) ----------
+    static const uint16_t HISTORY_BUFFER_SIZE = 1250;  // Store last 5 seconds (1250 samples at 250 Hz)
+    float filteredHistory[HISTORY_BUFFER_SIZE];        // Circular buffer for filtered samples
+    float derivativeHistory[HISTORY_BUFFER_SIZE];      // Circular buffer for derivatives
+    uint64_t historyTimestamps[HISTORY_BUFFER_SIZE];    // Circular buffer for timestamps
+    uint16_t historyWriteIndex = 0;                   // Write index for history buffer
+    bool historyInitialized = false;                   // Flag when history buffer is full
+
+// Baseline removal information
+   /// float baselineUpdate(ppg_wavelength &wl, float input);
+   // int BLcount = 0;
+
+    // ---------- Peak Detection State Machine ----------
+    enum ProcStateECG { 
+        INIT_PPG, 
+        SEARCH_PEAK_PPG, 
+        PEAK_CANDIDATE_PPG,
+        UNSTABLE_PPG,
+        WAKE_PPG
+    } procState;
+    enum ProcStateECG prevProcState;
+
+    uint16_t unstable_good_count = 0;
+    uint32_t n_bl = 0;
+    uint64_t sum_bl = 0;
+    uint32_t bl_diff_history[5];
+    bool skip_peak;
+
+    // ---------- Peak Detection Variables ----------
     int32_t candidatePulseWidth;
     float currentMaxDiff;
     uint32_t indMaxDiff;
@@ -100,7 +176,7 @@ private:
     uint8_t featureWriteIndex = 0;
     uint8_t numFeatures = 0;
 
-    PPG_Features currentFeatures;
+
     uint64_t lastPulseStartTime = 0;
     uint32_t lastPulseStartIndex = 0;
 

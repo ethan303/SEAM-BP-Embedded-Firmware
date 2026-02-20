@@ -2,7 +2,7 @@
 #include "WiFi.h"
 #include "NimBLEDevice.h"
 #include "time.h"
-#include "../lib/ECG.h"	// include library for ECG
+#include "../lib/ECG.h"
 #include "../lib/PPG.h"
 #include "FreeRTOS.h"
 #include "PubSubClient.h"
@@ -66,6 +66,7 @@ bool meas1_ready = false;
 bool meas2_ready = false;
 bool meas3_ready = false;
 bool ppg_debug_ready = false;
+bool ppg_features_ready = false;
 PPG ppg_950("950nm");
 PPG ppg_810("810nm");
 PPG ppg_670("670nm");
@@ -141,8 +142,6 @@ void IRAM_ATTR ecgRdyISR();
 void IRAM_ATTR ecgWakeISR();
 
 
-
-
 /*------- RTOS Tasks -------*/ 
 void task_manager(void*);       // Manages wakeups for events
 // -> Event tasks
@@ -157,7 +156,6 @@ void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin o
 // -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
 /*------- --------- -------*/ 
-
 
 
 void setup(){
@@ -406,6 +404,7 @@ void task_data_transmit(void* param){
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
             Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
         xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
@@ -564,7 +563,6 @@ void task_debug(void* param){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
             ppg_debug_ready = false; // Trigger false
-            //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
@@ -572,12 +570,29 @@ void task_debug(void* param){
             String d_data;
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
-            
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+        }
+        if(ppg_features_ready && mqtt_client.connected()){
+            ppg_features_ready = false;
+            ppg_950.features_ready = false;
+            ppg_feature_json["ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
+            ppg_feature_json["ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
+            ppg_feature_json["pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
+            ppg_feature_json["pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
+            ppg_feature_json["pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
+            ppg_feature_json["pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
+            ppg_feature_json["pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
+            String ppg_features;
+            serializeJson(ppg_feature_json, ppg_features);
+            mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
+}
+
+void transmit_data(){
+    /* Checks */
 }
 
 void sensor_init(){
@@ -669,6 +684,9 @@ void ppg_update() {
             meas2_ready = false;
             meas3_ready = false;
             nsamp_ppg++;
+        }
+        if(ppg_950.features_ready){
+            ppg_features_ready = true;
         }
     }
 }

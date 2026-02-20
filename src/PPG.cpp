@@ -6,6 +6,8 @@
 //
 int peakFlag = 0;
 //int startFlag = 0;
+extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
+extern SemaphoreHandle_t i2c_lock;
 
 void PPG::update(float input) {
     lpFilter(input);
@@ -60,8 +62,37 @@ void PPG::lpFilter(float input) {
     filteredSample[0] = sum;
 }
 
+void PPG::update_baseline(){
+    // Calculates baselines in 25 sample windows (400ms)
+    // If baseline derivative > threshold, unstable or bad signal quality
+    static int32_t bl_prev = 0; // for deriv calculation
+    int32_t cur = filteredSample[0];
+    if(n_bl < BASELINE_WINDOW_PPG){
+        sum_bl += (int64_t)cur;
+        n_bl++;
+        if(n_bl == BASELINE_WINDOW_PPG){
+            int32_t bl = (int32_t)(sum_bl/BASELINE_WINDOW_PPG);
+            int32_t bl_diff = bl - bl_prev;
+            for(int i = 4; i > 0; i--){
+                bl_diff_history[i] = bl_diff_history[i - 1];
+            }
+            bl_diff_history[0] = abs(bl_diff);
+            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH_PPG && procState != UNSTABLE_PPG){
+                prevProcState = procState;
+                procState = UNSTABLE_PPG;
+            }
+            n_bl = 0; // Reset values for next window
+            sum_bl = 0;
+            bl_prev = bl;
+        }
+    }
+}
+
 void PPG::detectPeak() {
-    if (numSamp < 2) return;
+    if (numSamp < 2) {
+        // Not enough samples to compute derivative
+        return;
+    }
 
     filtDerivative[1] = filtDerivative[0];
     float rawDeriv = filteredSample[0] - filteredSample[1];
@@ -128,8 +159,10 @@ void PPG::detectPeak() {
                     indMaxDiff = numSamp;
                 }
             } else {
-                if (candidatePulseWidth >= 1) {
-                    uint32_t timeSinceLastMaxDiff = indMaxDiff - lastindMaxDiff;
+                if (candidatePulseWidth >= 4) {
+                    // Check if at least minimum number of samples have passed since last maxDiff or if first detected max diff
+                    if(skip_peak) { return; }
+                    uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                         csvEvent = "PEAK_START";
                         peakFlag = 100000;   // Only mark accepted peaks (rejects dicrotic notch ~8 samples later)
@@ -180,14 +213,34 @@ void PPG::detectPeak() {
                 }
                 procState = SEARCH_PEAK_PPG;
             }
-            break;
-    }
+        break;
 
+        case UNSTABLE_PPG:
+            /* Put device into this state before going to sleep, or if signal quality bad */
+            unstable_good_count = 0;
+            for(int i = 0; i < 5; i++){
+                if(bl_diff_history[i] < BASELINE_UNSTABLE_THRESH_PPG){ // bl_diff_hist already abs
+                    unstable_good_count++;
+                }
+            }
+            if(unstable_good_count == 5){
+                procState = prevProcState; // Go back to previous state
+                skip_peak = true;
+            } else {
+                procState = UNSTABLE_PPG;
+            }
+        break;
+        
+    } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
-        currentFeatures.pulse_width = currentFeatures.pulse_endt - currentFeatures.pulse_st;
+        // Calculate pulse width from start to end
+        currentFeatures.pulse_width = (currentFeatures.pulse_endt - currentFeatures.pulse_st);
         currentFeatures.pulse_height = (int64_t)(pulseStartVal);
-        csvEvent = "PULSE_COMPLETE";
-
+        currentFeatures.ppg_hr = (currentFeatures.ppg_rr_int > 0)
+            ? (int32_t)(60000ULL / currentFeatures.ppg_rr_int) : 0;
+       // Serial.printf("Pulse height: %llu\n", currentFeatures.pulse_height);
+        
+        // save features to feature buffers:
         uint8_t index = featureWriteIndex % MAX_FEATURE_BUFFER;
         pulseWidths[index] = currentFeatures.pulse_width;
         pulseStartIndices[index] = currentFeatures.pulse_st;
@@ -200,6 +253,25 @@ void PPG::detectPeak() {
         if (numFeatures < MAX_FEATURE_BUFFER) numFeatures++;
         if (numFeatures == MAX_FEATURE_BUFFER && featureWriteIndex == 0) numFeatures = 0;
 
+        if (numFeatures == MAX_FEATURE_BUFFER && featureWriteIndex == 0) {
+            numFeatures = 0;
+            //sendFeatures();
+        }
+
+        features_ready = true; // Signal ready to send features
+        
+        // Debug print for completed pulse if debug mode is feature
+        #if DEBUG == 1
+        
+            
+              //  Serial.printf("[DEBUG][%s] Pulse completed - Start: %llu ms, Mid: %llu ms, End: %llu ms, Width: %llu ms, Height: %lld, RR Interval: %llu ms\n", 
+              //                  label, currentFeatures.pulse_st, currentFeatures.pulse_midt, currentFeatures.pulse_endt, currentFeatures.pulse_width, currentFeatures.pulse_height, 
+              //                  currentFeatures.ppg_rr_int);
+            
+        
+        #endif
+
+        // Reset flag
         pulse_completed = false;
     }
 

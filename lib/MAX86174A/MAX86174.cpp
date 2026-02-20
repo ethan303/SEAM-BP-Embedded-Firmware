@@ -60,7 +60,6 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x01);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x47);
 
-
     writeRegister8(_i2caddr, MAX86174_FIFO_CONFIG_2, MAX86174_BM_FIFO_FLUSH);
 
     // CONFIG SETUP 
