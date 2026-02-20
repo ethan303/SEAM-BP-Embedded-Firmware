@@ -216,7 +216,6 @@ void setup(){
         //     Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
         // }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
-        xTaskCreate(task_ppg_acq, "PPGAcqTask", 2048, NULL, 18, NULL);  // High priority, 100 Hz FIFO drain
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
         xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
@@ -404,7 +403,7 @@ void task_data_transmit(void* param){
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
             Serial.printf("DATA TRANSMIT: Transmitting data...\n");
-            transmit_data(); // Checks buffers
+            //transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
         xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
@@ -487,15 +486,6 @@ void IRAM_ATTR ecgWakeISR(){
     }
 }
 
-
-void task_ppg_acq(void* param) {
-    // Dedicated task to drain PPG FIFO at 100 Hz (every 10 ms)
-    for (;;) {
-        ppg_update();
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-}
-
 void task_debug(void* param){
     // Task that is only awoken to assemble JSON and send over MQTT
     uint64_t start_time;
@@ -559,6 +549,7 @@ void task_debug(void* param){
                 last_ppg_numSamp = samp;
             }
         }
+        ppg_update();
         if(ppg_debug_ready && mqtt_client.connected()){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
@@ -575,7 +566,6 @@ void task_debug(void* param){
         if(ppg_features_ready && mqtt_client.connected()){
             ppg_features_ready = false;
             ppg_950.features_ready = false;
-            ppg_feature_json["ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
             ppg_feature_json["ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
             ppg_feature_json["pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
             ppg_feature_json["pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
@@ -684,9 +674,6 @@ void ppg_update() {
             meas2_ready = false;
             meas3_ready = false;
             nsamp_ppg++;
-        }
-        if(ppg_950.features_ready){
-            ppg_features_ready = true;
         }
     }
 }
