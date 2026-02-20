@@ -2,7 +2,6 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-//extern char debug_mode; // From main.cpp
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 extern SemaphoreHandle_t i2c_lock;
 
@@ -68,6 +67,7 @@ void PPG::update(float input) {
     lpFilter(input);   // Apply low-pass filter
     numSamp++;
     timestamp = (uint64_t)numSamp * 1000ULL / (uint64_t)fs;
+    update_baseline();
     detectPeak();  // Detect peaks in filtered signal
 }
 
@@ -87,11 +87,37 @@ void PPG::lpFilter(float input){
     filteredSample[0] = sum;
 }
 
+void PPG::update_baseline(){
+    // Calculates baselines in 25 sample windows (400ms)
+    // If baseline derivative > threshold, unstable or bad signal quality
+    static int32_t bl_prev = 0; // for deriv calculation
+    int32_t cur = filteredSample[0];
+    if(n_bl < BASELINE_WINDOW_PPG){
+        sum_bl += (int64_t)cur;
+        n_bl++;
+        if(n_bl == BASELINE_WINDOW_PPG){
+            int32_t bl = (int32_t)(sum_bl/BASELINE_WINDOW_PPG);
+            int32_t bl_diff = bl - bl_prev;
+            for(int i = 4; i > 0; i--){
+                bl_diff_history[i] = bl_diff_history[i - 1];
+            }
+            bl_diff_history[0] = abs(bl_diff);
+            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH_PPG && procState != UNSTABLE_PPG){
+                prevProcState = procState;
+                procState = UNSTABLE_PPG;
+            }
+            n_bl = 0; // Reset values for next window
+            sum_bl = 0;
+            bl_prev = bl;
+        }
+    }
+}
+
 void PPG::detectPeak() {
-if (numSamp < 2) {
+    if (numSamp < 2) {
         // Not enough samples to compute derivative
         return;
-}
+    }
 
     // compute derivative
     filtDerivative[1] = filtDerivative[0];
@@ -179,8 +205,9 @@ if (numSamp < 2) {
                     indMaxDiff = numSamp;
                 }
             } else {
-                if (candidatePulseWidth >= 4) {;
+                if (candidatePulseWidth >= 4) {
                     // Check if at least minimum number of samples have passed since last maxDiff or if first detected max diff
+                    if(skip_peak) { return; }
                     uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                             maxDiff = currentMaxDiff;
@@ -254,6 +281,23 @@ if (numSamp < 2) {
                 procState = SEARCH_PEAK_PPG;
             }
         break;
+
+        case UNSTABLE_PPG:
+            /* Put device into this state before going to sleep, or if signal quality bad */
+            unstable_good_count = 0;
+            for(int i = 0; i < 5; i++){
+                if(bl_diff_history[i] < BASELINE_UNSTABLE_THRESH_PPG){ // bl_diff_hist already abs
+                    unstable_good_count++;
+                }
+            }
+            if(unstable_good_count == 5){
+                procState = prevProcState; // Go back to previous state
+                skip_peak = true;
+            } else {
+                procState = UNSTABLE_PPG;
+            }
+        break;
+        
     } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
         // Calculate pulse width from start to end

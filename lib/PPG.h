@@ -22,16 +22,6 @@ struct PPG_Features {
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
-struct ppg_wavelength {
-    uint64_t timestamp;
-    float lp_history[NBMAX];
-    float lpfOutput[NBMAX];
-    int current_sample = 0;
-    bool full = false;
-};  
-
-
-
 // Peak detection constants
 #define MIN_PEAK_INTERVAL_SAMPLES 36   // Minimum interval between peaks (~360 ms at 100 Hz)
 #define MAX_BL_WINDOW 50
@@ -63,20 +53,20 @@ public:
 
     void sendWindow();
     
+    void update_baseline();
+
     // Driver wrappers
     uint16_t checkSamples();
     bool empty();
     void readSample();
+
+
 
   bool fullWindowReady;     // public so main can access
   void sendfiltSamp();
 
   void lpFilter(float);
   float bl_window_size = 50;
-
-  static const int NUM_WAVELENGTHS = 3;
-  struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
-
 
     const uint16_t NB = NBMAX;
     float B[NBMAX] = {
@@ -140,7 +130,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float hpfOutput[72];                      // High-pass filtered output buffer
 
 
-  //struct ppg_wavelength ppg_wv[4];
 
     // ---------- Window Buffers ----------
 static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
@@ -169,9 +158,20 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     // ---------- Peak Detection State Machine ----------
     enum ProcStateECG { 
         INIT_PPG, 
-    SEARCH_PEAK_PPG, 
-        PEAK_CANDIDATE_PPG 
+        SEARCH_PEAK_PPG, 
+        PEAK_CANDIDATE_PPG,
+        UNSTABLE_PPG,
+        WAKE_PPG
     } procState;
+    enum ProcStateECG prevProcState;
+
+    uint16_t unstable_good_count = 0;
+    uint32_t n_bl = 0;
+    uint64_t sum_bl = 0;
+    uint32_t bl_diff_history[5];
+    bool skip_peak;
+
+    
 
     // ---------- Peak Detection Variables ----------
     int32_t candidatePulseWidth;

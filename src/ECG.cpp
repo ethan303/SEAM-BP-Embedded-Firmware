@@ -97,19 +97,19 @@ void ECG::update_baseline() {
     // Use LPF output y[0] (not BPF z[0]) so baseline tracks DC/low-frequency level.
     static int32_t bl_prev = 0; // For derivative calculation
     int32_t cur = rp_y[0];
-    if (n_baseline < BASELINE_WINDOW) {
+    if (n_baseline < BASELINE_WINDOW_ECG) {
         sum_baseline += cur;
         n_baseline++;
-        if (n_baseline == BASELINE_WINDOW) {
+        if (n_baseline == BASELINE_WINDOW_ECG) {
             // Block complete: one baseline value for this whole block (step; jumps = baseline shift)
-            int32_t bl = (int32_t)(sum_baseline / BASELINE_WINDOW);
+            int32_t bl = (int32_t)(sum_baseline / BASELINE_WINDOW_ECG);
             int32_t bl_diff = bl - bl_prev;
             for(int i = 4; i > 0; i--){
                 bl_diff_history[i] = bl_diff_history[i-1];
             }
             bl_diff_history[0] = abs(bl_diff);
             //Serial.printf("Current bl_diff_history: %d\n", abs(bl_diff));
-            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH && rpeak_state != UNSTABLE && rpeak_state != WAKE){
+            if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH_ECG && rpeak_state != UNSTABLE && rpeak_state != WAKE){
                 prev_rpeak_state = rpeak_state;
                 rpeak_state = UNSTABLE;
                 //Serial.printf("Baseline unstable! Putting peak state in UNSTABLE\n");
@@ -394,7 +394,7 @@ int32_t ECG::detect_rpeak() {
             // Also will zero out raw buffer that will go to ML so model knows data is bad
             good_diff_count = 0;
             for(int i = 0; i < 5; i++){
-                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH){
+                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH_ECG){
                     good_diff_count++;
                 }
             }
@@ -427,7 +427,7 @@ int32_t ECG::detect_rpeak() {
             */
             wake_good_count = 0;
             for(int i = 0; i < 5; i++){
-                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH){
+                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH_ECG){
                     wake_good_count++;
                 }
             }

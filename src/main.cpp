@@ -2,7 +2,7 @@
 #include "WiFi.h"
 #include "NimBLEDevice.h"
 #include "time.h"
-#include "../lib/ECG.h"	// include library for ECG
+#include "../lib/ECG.h"
 #include "../lib/PPG.h"
 #include "FreeRTOS.h"
 #include "PubSubClient.h"
@@ -536,7 +536,6 @@ void task_debug(void* param){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
             ppg_debug_ready = false; // Trigger false
-            //Serial.printf("PPG Timestamp: %d\n",(float)myPPG.nsamp_ppg*(1/100));
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
@@ -545,6 +544,11 @@ void task_debug(void* param){
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
+            if(ppg_features_ready){
+                ppg_features_ready = false;
+                String ppg_features;
+                ppg_feature_json[""]
+            }
             
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);

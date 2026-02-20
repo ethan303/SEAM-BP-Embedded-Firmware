@@ -8,9 +8,15 @@ import json
 import csv
 from datetime import datetime
 
-# --- Configuration ---
+# Configuration
 WINDOW_SIZE = 1600     # Number of samples to keep on screen
 DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
+
+# MQTT Topics
+ECG_WF_TOPIC = "seambp/uah/debug_ecg"
+ECG_FEAT_TOPIC = "seambp/uah/ecg_features"
+PPG_WF_TOPIC = "seambp/uah/debug_ppg"
+PPG_FEAT_TOPIC = "seambp/uah/ppg_features"
 
 class DebugWindow(QMainWindow):
     def __init__(self):
@@ -101,7 +107,7 @@ class DebugWindow(QMainWindow):
         self.graphics_layout = pg.GraphicsLayoutWidget()
         self.layout.addWidget(self.graphics_layout)
 
-        # --- Plot 1: ECG (Yellow) ---
+        # Plot 1: ECG (Yellow)
         self.p_ecg = self.graphics_layout.addPlot(row=0, col=0, title="ECG Lead I")
         self.p_ecg.setLabel('left', 'ADC', units='raw')
         self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=1.5)) # Gold
@@ -136,6 +142,12 @@ class DebugWindow(QMainWindow):
         Expected packet on 'seambp/uah/ecg_features: {"rr_interval_ms": <VAL>, "r_peak_amplitude": <VAL>, "baseline_amplitude": <VAL>, "heart_rate": <VAL>, "hrv_ms": <VAL>} 
         """
         self.ptr += 1 # update sample count every time
+        p_topic = packet.get("topic")
+
+        match p_topic:
+
+            case 
+
         if "rr_interval_ms" not in packet:
             # set csv buffers to empty string for non-feature packets (ensures alignment in CSV)
             # so that timestamps align
@@ -214,11 +226,6 @@ class MqttThread(QThread): # QThread derived class
         super().__init__()
         self.broker = "10.86.24.213"
         self.port = 1883
-        self.topic_ppg_wf = "seambp/uah/debug_ppg"
-        self.topic_ecg_wf = "seambp/uah/debug_ecg"
-        self.topic_ecg_features = "seambp/uah/ecg_features"
-        self.topic_ppg_features = "seambp/uah/ppg_features"
-
 
         # MQTT definitions
         self.client = mqtt.Client() # Create mqtt client
@@ -233,39 +240,41 @@ class MqttThread(QThread): # QThread derived class
     def on_connect(self, client, userdata, flags, rc):
         # Once connected, call subscribe to topic for debugging
         print(f"Connected with result code {rc}")
-        self.client.subscribe(self.topic_ppg_wf)
-        self.client.subscribe(self.topic_ecg_wf)
-        self.client.subscribe(self.topic_ppg_features)
-        self.client.subscribe(self.topic_ecg_features)
-        print(f"Subscribed to topic: {self.topic_ppg_wf}")
-        print(f"Subscribed to topic: {self.topic_ecg_wf}")
-        print(f"Subscribed to topic: {self.topic_ecg_features}")
-        print(f"Subscribed to topic: {self.topic_ppg_features}")
+        self.client.subscribe(PPG_WF_TOPIC)
+        self.client.subscribe(ECG_WF_TOPIC)
+        self.client.subscribe(PPG_FEAT_TOPIC)
+        self.client.subscribe(ECG_FEAT_TOPIC)
+        print(f"Subscribed to topic: {PPG_WF_TOPIC}")
+        print(f"Subscribed to topic: {ECG_WF_TOPIC}")
+        print(f"Subscribed to topic: {PPG_FEAT_TOPIC}")
+        print(f"Subscribed to topic: {ECG_FEAT_TOPIC}")
 
     def on_message(self, client, userdata, message):
         # Callback when message is received on debug topic
-        if message.topic == "seambp/uah/debug_ecg":
-            incoming_ecg = message.payload.decode('utf-8') # Decode as string first
-            data_ecg_dict = json.loads(incoming_ecg)  # Convert to python dict
-            self.data_signal.emit(data_ecg_dict) # emit the copied payload array (so we can erase the original)
-        elif message.topic == "seambp/uah/debug_ppg":
-            # Else, received on PPG debug topic
-            try:
+        match message.topic:
+            case ECG_WF_TOPIC:
+                incoming_ecg = message.payload.decode('utf-8') # Decode as string first
+                data_ecg_dict = json.loads(incoming_ecg)  # Convert to python dict
+                data_ecg_dict["topic"] = message.topic
+                self.data_signal.emit(data_ecg_dict) # emit the copied payload array (so we can erase the original)
+
+            case PPG_WF_TOPIC:
                 incoming_ppg = message.payload.decode('utf-8') # Decode as string first
                 data_ppg_dict = json.loads(incoming_ppg)  # Convert to python dict
+                data_ppg_dict["topic"] = message.topic
                 self.data_signal.emit(data_ppg_dict) # EMIT dictionary to be received by UI SLOT
-            except json.JSONDecodeError:
-                print(f"Received non-JSON message from '{message.topic}'")
-        elif message.topic == "seambp/uah/ecg_features":
-            # Handle incoming feature data
-            print(f"Received message on ECG features topic")
-            incoming_ecg_features = message.payload.decode('utf-8') # Decode as string
-            ecg_feat_dict = json.loads(incoming_ecg_features)  # Convert to python dict
-            self.data_signal.emit(ecg_feat_dict) # Send feature dict to UI thread
-        elif message.topic == "seambp/uah/ppg_features":
-            # Handle incoming feature data
-            pass
 
+            case :
+                incoming_ecg_features = message.payload.decode('utf-8') # Decode as string
+                ecg_feat_dict = json.loads(incoming_ecg_features)  # Convert to python dict
+                ecg_feat_dict["topic"] = message.topic
+                self.data_signal.emit(ecg_feat_dict) # Send feature dict to UI thread
+            
+            case self.topic_ppg_features:
+                incoming_ppg_features = message.payload.decode('utf-8')
+                ppg_feat_dict = json.loads(incoming_ppg_features)
+                ppg_feat_dict["topic"] = message.topics
+                self.data_signal.emit(ppg_feat_dict)
 
 
 if __name__ == "__main__":
