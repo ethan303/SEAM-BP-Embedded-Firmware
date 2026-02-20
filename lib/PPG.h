@@ -1,14 +1,9 @@
 #include <Arduino.h>
 #include "MAX86174A/MAX86174A.h"
-#include "ppg_bpf_150.h"
 #include "definitions.h"
 
 #ifndef PPG_H
 #define PPG_H
-
-
-
-
 
 
 // ============================================================================
@@ -27,25 +22,8 @@ struct PPG_Features {
     float ppg_hrv;       // Placeholder for HRV (requires more data)
 };
 
-struct ppg_wavelength {
-    uint64_t timestamp;
-   float lp_history[NBMAX];
-    float lpfOutput[NBMAX];
-    //float bl_buffer[BL_WINDOW_SIZE];
-    int current_sample = 0;
-    float bl_sum;
-    float bl_count;
-    float bl_value;
-    bool full = false;
-    int32_t bl_rm;
-   // float filteredSample[72];                 // Low-pass filtered output (final filtered signal)
-    //float filtDerivative[NA];                 // Derivative of filtered signal for peak detection
-};  
-
-
-
 // Peak detection constants
-#define MIN_PEAK_INTERVAL_SAMPLES 89   // Minimum interval between peaks (samples)
+#define MIN_PEAK_INTERVAL_SAMPLES 36   // Minimum interval between peaks (~360 ms at 100 Hz)
 #define MAX_BL_WINDOW 50
 
 #define NBMAX 28
@@ -60,6 +38,8 @@ class PPG {
 public:
     // Constructor
     PPG();
+    PPG(const char* name);
+    const char* label = "PPG";
     
     // Initialization
     static void begin();                    // initialize the PPG module
@@ -73,20 +53,22 @@ public:
 
     void sendWindow();
     
+    void update_baseline();
+
     // Driver wrappers
     uint16_t checkSamples();
     bool empty();
     void readSample();
 
+
+
   bool fullWindowReady;     // public so main can access
+  bool features_ready = false;  // set when pulse detected, cleared when features sent
+  PPG_Features currentFeatures;  // latest features (updated when peak detected)
   void sendfiltSamp();
 
   void lpFilter(float);
   float bl_window_size = 50;
-
-  static const int NUM_WAVELENGTHS = 3;
-  struct ppg_wavelength wavelengths[NUM_WAVELENGTHS];
-
 
     const uint16_t NB = NBMAX;
     float B[NBMAX] = {
@@ -97,16 +79,6 @@ public:
     -0.000889534771, -0.02431140281,-0.0009668574203,  0.01884616353,  0.01062607672,
     -0.003611062188,-0.005975075532,-0.002006653696
     };
-
-    float C[28] = {
-     0.2439512040291, 0.001633472887129, 0.001569484890787, 0.001621059248925,
-   0.001545779015262, 0.001620955204066, 0.001479602858541, 0.001622713123593,
-   0.001827942835582, 0.001677115932978, 0.001690609948801, 0.001659448500861,
-   0.001632578229901, 0.001594004243588, 0.001594004243588, 0.001632578229901,
-   0.001659448500861, 0.001690609948801, 0.001677115932978, 0.001827942835582,
-   0.001622713123593, 0.001479602858541, 0.001620955204066, 0.001545779015262,
-   0.001621059248925, 0.001569484890787, 0.001633472887129,   0.2439512040291
-};
 
     bool meas1_ready = false;
     bool meas2_ready = false;
@@ -135,8 +107,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     
     // Peak detection
     void detectPeak();                      // detect peaks in the filtered signal
-    void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t wl4);
-
         
     uint32_t filtIndex;
 
@@ -144,8 +114,8 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
     static MAX86174* ppg_sensor;
     // ---------- Sampling and Timing Constants ----------
    volatile uint32_t numSamp = 0;              // Total samples read all tags
-   const uint16_t fs = 250;                 // Sampling frequency in Hz
-   const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms
+   const uint16_t fs = 100;                 // Sampling frequency in Hz
+   const uint16_t fsInterval = 1000 / fs;   // Sampling interval in ms (10 ms)
    const uint16_t numCoefficients = 73;     // Number of FIR filter coefficients
    float maxDiff;                         // Peak variable for showing on debugging plots
    
@@ -162,7 +132,6 @@ const uint32_t WINDOW_CAPTURE_INTERVAL = 5000; // 5 seconds (5000 ms)
   float hpfOutput[72];                      // High-pass filtered output buffer
 
 
-  //struct ppg_wavelength ppg_wv[4];
 
     // ---------- Window Buffers ----------
 static const uint16_t WINDOW_SIZE = 125;      // Size of the sliding window, 0.5 seconds at 250 Hz
@@ -181,8 +150,8 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     float filteredHistory[HISTORY_BUFFER_SIZE];        // Circular buffer for filtered samples
     float derivativeHistory[HISTORY_BUFFER_SIZE];      // Circular buffer for derivatives
     uint64_t historyTimestamps[HISTORY_BUFFER_SIZE];    // Circular buffer for timestamps
-uint16_t historyWriteIndex = 0;                   // Write index for history buffer
-bool historyInitialized = false;                   // Flag when history buffer is full
+    uint16_t historyWriteIndex = 0;                   // Write index for history buffer
+    bool historyInitialized = false;                   // Flag when history buffer is full
 
 // Baseline removal information
    /// float baselineUpdate(ppg_wavelength &wl, float input);
@@ -191,9 +160,18 @@ bool historyInitialized = false;                   // Flag when history buffer i
     // ---------- Peak Detection State Machine ----------
     enum ProcStateECG { 
         INIT_PPG, 
-    SEARCH_PEAK_PPG, 
-        PEAK_CANDIDATE_PPG 
+        SEARCH_PEAK_PPG, 
+        PEAK_CANDIDATE_PPG,
+        UNSTABLE_PPG,
+        WAKE_PPG
     } procState;
+    enum ProcStateECG prevProcState;
+
+    uint16_t unstable_good_count = 0;
+    uint32_t n_bl = 0;
+    uint64_t sum_bl = 0;
+    uint32_t bl_diff_history[5];
+    bool skip_peak;
 
     // ---------- Peak Detection Variables ----------
     int32_t candidatePulseWidth;
@@ -202,7 +180,9 @@ bool historyInitialized = false;                   // Flag when history buffer i
     uint32_t lastindMaxDiff;                  // index of last most negative derivative
     float currentMaxSlopeVal;                 // value at maximum slope
     bool heartbeat;                           // flag for heartbeat detection
-    float PPG_DER_THRESHOLD = -150;           // derivative threshold for peak detection
+    float PPG_DER_THRESHOLD = -100;           // derivative threshold for peak detection
+    float diagMinDeriv = 0;                   // diagnostic: min derivative over 1-sec window
+    float diagMaxDeriv = 0;                   // diagnostic: max derivative over 1-sec window
 
     // Slope tracking buffer
     static const uint8_t MAX_SLOPE_BUFFER = 10;   // Size of the max slope buffer
@@ -236,9 +216,8 @@ bool historyInitialized = false;                   // Flag when history buffer i
     
     void sendFeatures();
 
-    // Current features
-    PPG_Features currentFeatures;             // Current PPG features (updated when peak detected)
     uint64_t lastPulseStartTime = 0;         // last pulse start time
+    uint32_t lastPulseStartIndex = 0;        // last pulse start sample index
 };
 
 #endif

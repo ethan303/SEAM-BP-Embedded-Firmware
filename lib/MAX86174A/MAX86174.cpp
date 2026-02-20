@@ -1,5 +1,7 @@
 #include "MAX86174A.h"
 
+#define SETUP 2
+
 bool MAX86174::begin(TwoWire &wirePort, uint32_t i2cSpeed)
 {
     pinMode(i2c_en_pin, OUTPUT);
@@ -52,11 +54,11 @@ void MAX86174::setup()
     delay(20);
     writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_1, 0b00000100); // Removing PPG1 
     writeRegister8(_i2caddr, MAX86174_OUTPUT_PIN_CONFIG, 0x01); 
+
     // Frame Rate Configuration - 100 Hz
     writeRegister8(_i2caddr, MAX86174_FR_CLK_FRQ_SEL, 0x00);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_MSB, 0x01);
     writeRegister8(_i2caddr, MAX86174_FR_CLK_DIVIDE_LSB, 0x47);
-
 
     writeRegister8(_i2caddr, MAX86174_FIFO_CONFIG_2, MAX86174_BM_FIFO_FLUSH);
 
@@ -90,7 +92,11 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS1_LEDA_CURRENT,  100); // 37.5 mA
 
     // 810 nm -> on PD2 (PD2, so PPG2 with config): LED2_DRV, GET MEAS2_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL,  LED2_DRV); // AMB = 0, DRVa = 1
+    //#if SETUP == 2 // FOR 19 mm CONFIG WITH FLEXBOARD
+    writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, LED2_DRV); // AMB = 0, DRVa = 1
+    //#else 
+    //writeRegister8(_i2caddr, MAX86174_MEAS2_SEL, LED2_DRV); // AMB = 0, DRVa = 1
+    //#endif
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
