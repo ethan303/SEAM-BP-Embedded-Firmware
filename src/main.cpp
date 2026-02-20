@@ -66,6 +66,7 @@ bool meas1_ready = false;
 bool meas2_ready = false;
 bool meas3_ready = false;
 bool ppg_debug_ready = false;
+bool ppg_features_ready = false;
 PPG ppg_950("950nm");
 PPG ppg_810("810nm");
 PPG ppg_670("670nm");
@@ -543,13 +544,21 @@ void task_debug(void* param){
             String d_data;
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str()); // Need to convert Arduino style string to c_str()
-            if(ppg_features_ready){
-                ppg_features_ready = false;
-                String ppg_features;
-                ppg_feature_json[""]
-            }
-            
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+        }
+        if(ppg_features_ready && mqtt_client.connected()){
+            ppg_features_ready = false;
+            ppg_950.features_ready = false;
+            ppg_feature_json["ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
+            ppg_feature_json["ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
+            ppg_feature_json["pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
+            ppg_feature_json["pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
+            ppg_feature_json["pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
+            ppg_feature_json["pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
+            ppg_feature_json["pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
+            String ppg_features;
+            serializeJson(ppg_feature_json, ppg_features);
+            mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
         }
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -645,6 +654,9 @@ void ppg_update() {
             meas2_ready = false;
             meas3_ready = false;
             nsamp_ppg++;
+        }
+        if(ppg_950.features_ready){
+            ppg_features_ready = true;
         }
     }
 }

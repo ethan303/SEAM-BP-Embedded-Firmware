@@ -63,6 +63,8 @@ public:
 
 
   bool fullWindowReady;     // public so main can access
+  bool features_ready = false;  // set when pulse detected, cleared when features sent
+  PPG_Features currentFeatures;  // latest features (updated when peak detected)
   void sendfiltSamp();
 
   void lpFilter(float);
@@ -171,8 +173,6 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     uint32_t bl_diff_history[5];
     bool skip_peak;
 
-    
-
     // ---------- Peak Detection Variables ----------
     int32_t candidatePulseWidth;
     float currentMaxDiff;                     // current most negative derivative
@@ -216,8 +216,6 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     
     void sendFeatures();
 
-    // Current features
-    PPG_Features currentFeatures;             // Current PPG features (updated when peak detected)
     uint64_t lastPulseStartTime = 0;         // last pulse start time
     uint32_t lastPulseStartIndex = 0;        // last pulse start sample index
 };

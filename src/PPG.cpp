@@ -301,8 +301,10 @@ void PPG::detectPeak() {
     } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
         // Calculate pulse width from start to end
-        currentFeatures.pulse_width = (currentFeatures.pulse_endt - currentFeatures.pulse_st); 
+        currentFeatures.pulse_width = (currentFeatures.pulse_endt - currentFeatures.pulse_st);
         currentFeatures.pulse_height = (int64_t)(pulseStartVal);
+        currentFeatures.ppg_hr = (currentFeatures.ppg_rr_int > 0)
+            ? (int32_t)(60000ULL / currentFeatures.ppg_rr_int) : 0;
        // Serial.printf("Pulse height: %llu\n", currentFeatures.pulse_height);
         
         // save features to feature buffers:
@@ -323,6 +325,8 @@ void PPG::detectPeak() {
             numFeatures = 0;
             //sendFeatures();
         }
+
+        features_ready = true; // Signal ready to send features
         
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
