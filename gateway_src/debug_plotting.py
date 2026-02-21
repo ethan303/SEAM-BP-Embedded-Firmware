@@ -80,15 +80,7 @@ class DebugWindow(QMainWindow):
         self.csv_buf_hr = []
         self.csv_buf_hrv = []
 
-        # PPG Feature Variables (single set, from 950nm)
-        self.csv_ppg_hr = []
-        self.csv_ppg_rr_int = []
-        self.csv_pulse_st = []
-        self.csv_pulse_midt = []
-        self.csv_pulse_endt = []
-        self.csv_pulse_height = []
-        self.csv_pulse_width = []
-        self.csv_ppg_hrv = []
+        # PPG features are now in WavelengthData (wl_950, wl_810, wl_670)
 
         # 4. Setup Graphs
         self.setup_plots()
@@ -102,7 +94,9 @@ class DebugWindow(QMainWindow):
             csv_writer = csv.writer(csvfile, delimiter=',')
             csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670nm",
                                 "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)",
-                                "PPG HR", "PPG RR Int", "Pulse Start", "Pulse Mid", "Pulse End", "Pulse Height", "Pulse Width", "PPG HRV"])
+                                "950nm HR", "950nm RR Int", "950nm Pulse Start", "950nm Pulse Mid", "950nm Pulse End", "950nm Pulse Height", "950nm Pulse Width", "950nm HRV",
+                                "810nm HR", "810nm RR Int", "810nm Pulse Start", "810nm Pulse Mid", "810nm Pulse End", "810nm Pulse Height", "810nm Pulse Width", "810nm HRV",
+                                "670nm HR", "670nm RR Int", "670nm Pulse Start", "670nm Pulse Mid", "670nm Pulse End", "670nm Pulse Height", "670nm Pulse Width", "670nm HRV"])
             n_ecg = len(self.csv_buf_ecg)
             n_ppg = len(self.wl_950.csv_buf)
             n = max(n_ecg, n_ppg)
@@ -120,18 +114,34 @@ class DebugWindow(QMainWindow):
                 bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
                 hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
                 hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
-                ppg_hr = self.csv_ppg_hr[i] if i < len(self.csv_ppg_hr) else ""
-                ppg_rr = self.csv_ppg_rr_int[i] if i < len(self.csv_ppg_rr_int) else ""
-                pulse_st = self.csv_pulse_st[i] if i < len(self.csv_pulse_st) else ""
-                pulse_midt = self.csv_pulse_midt[i] if i < len(self.csv_pulse_midt) else ""
-                pulse_endt = self.csv_pulse_endt[i] if i < len(self.csv_pulse_endt) else ""
-                pulse_height = self.csv_pulse_height[i] if i < len(self.csv_pulse_height) else ""
-                pulse_width = self.csv_pulse_width[i] if i < len(self.csv_pulse_width) else ""
-                ppg_hrv = self.csv_ppg_hrv[i] if i < len(self.csv_ppg_hrv) else ""
+                # Per-wavelength PPG features
+                w950 = (self.wl_950.csv_ppg_hr[i] if i < len(self.wl_950.csv_ppg_hr) else "",
+                        self.wl_950.csv_ppg_rr_int[i] if i < len(self.wl_950.csv_ppg_rr_int) else "",
+                        self.wl_950.csv_pulse_st[i] if i < len(self.wl_950.csv_pulse_st) else "",
+                        self.wl_950.csv_pulse_midt[i] if i < len(self.wl_950.csv_pulse_midt) else "",
+                        self.wl_950.csv_pulse_endt[i] if i < len(self.wl_950.csv_pulse_endt) else "",
+                        self.wl_950.csv_pulse_height[i] if i < len(self.wl_950.csv_pulse_height) else "",
+                        self.wl_950.csv_pulse_width[i] if i < len(self.wl_950.csv_pulse_width) else "",
+                        self.wl_950.csv_ppg_hrv[i] if i < len(self.wl_950.csv_ppg_hrv) else "")
+                w810 = (self.wl_810.csv_ppg_hr[i] if i < len(self.wl_810.csv_ppg_hr) else "",
+                        self.wl_810.csv_ppg_rr_int[i] if i < len(self.wl_810.csv_ppg_rr_int) else "",
+                        self.wl_810.csv_pulse_st[i] if i < len(self.wl_810.csv_pulse_st) else "",
+                        self.wl_810.csv_pulse_midt[i] if i < len(self.wl_810.csv_pulse_midt) else "",
+                        self.wl_810.csv_pulse_endt[i] if i < len(self.wl_810.csv_pulse_endt) else "",
+                        self.wl_810.csv_pulse_height[i] if i < len(self.wl_810.csv_pulse_height) else "",
+                        self.wl_810.csv_pulse_width[i] if i < len(self.wl_810.csv_pulse_width) else "",
+                        self.wl_810.csv_ppg_hrv[i] if i < len(self.wl_810.csv_ppg_hrv) else "")
+                w670 = (self.wl_670.csv_ppg_hr[i] if i < len(self.wl_670.csv_ppg_hr) else "",
+                        self.wl_670.csv_ppg_rr_int[i] if i < len(self.wl_670.csv_ppg_rr_int) else "",
+                        self.wl_670.csv_pulse_st[i] if i < len(self.wl_670.csv_pulse_st) else "",
+                        self.wl_670.csv_pulse_midt[i] if i < len(self.wl_670.csv_pulse_midt) else "",
+                        self.wl_670.csv_pulse_endt[i] if i < len(self.wl_670.csv_pulse_endt) else "",
+                        self.wl_670.csv_pulse_height[i] if i < len(self.wl_670.csv_pulse_height) else "",
+                        self.wl_670.csv_pulse_width[i] if i < len(self.wl_670.csv_pulse_width) else "",
+                        self.wl_670.csv_ppg_hrv[i] if i < len(self.wl_670.csv_ppg_hrv) else "")
 
                 csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg,
-                                    hr_ecg, hrv_ecg, ppg_hr, ppg_rr, pulse_st, pulse_midt, pulse_endt,
-                                    pulse_height, pulse_width, ppg_hrv])
+                                    hr_ecg, hrv_ecg, *w950, *w810, *w670])
         print("Wrote data to file -> ", csv_filename)
 
     def setup_plots(self):
@@ -194,14 +204,15 @@ class DebugWindow(QMainWindow):
             self.csv_buf_hrv.append("")
 
         if p_topic != Topics.PPG_FEAT:
-            self.csv_ppg_hr.append("")
-            self.csv_ppg_rr_int.append("")
-            self.csv_pulse_st.append("")
-            self.csv_pulse_midt.append("")
-            self.csv_pulse_endt.append("")
-            self.csv_pulse_height.append("")
-            self.csv_pulse_width.append("")
-            self.csv_ppg_hrv.append("")
+            for wl in (self.wl_950, self.wl_810, self.wl_670):
+                wl.csv_ppg_hr.append("")
+                wl.csv_ppg_rr_int.append("")
+                wl.csv_pulse_st.append("")
+                wl.csv_pulse_midt.append("")
+                wl.csv_pulse_endt.append("")
+                wl.csv_pulse_height.append("")
+                wl.csv_pulse_width.append("")
+                wl.csv_ppg_hrv.append("")
 
         match p_topic:
 
@@ -246,14 +257,14 @@ class DebugWindow(QMainWindow):
                 self.timestamp_ppg.append(packet.get('PPG timestamp (ms)', 0))
             
             case Topics.PPG_FEAT:
-                self.csv_ppg_hr.append(packet.get("ppg_hr"))
-                self.csv_ppg_rr_int.append(packet.get("ppg_rr_int"))
-                self.csv_pulse_st.append(packet.get("pulse_st"))
-                self.csv_pulse_midt.append(packet.get("pulse_midt"))
-                self.csv_pulse_endt.append(packet.get("pulse_endt"))
-                self.csv_pulse_height.append(packet.get("pulse_height"))
-                self.csv_pulse_width.append(packet.get("pulse_width"))
-                self.csv_ppg_hrv.append(packet.get("ppg_hrv"))
+                # Support per-wavelength keys ("950nm_ppg_hr", etc.) or flat keys (-> 950nm, backward compat)
+                wl_map = {"950nm": self.wl_950, "810nm": self.wl_810, "670nm": self.wl_670}
+                flat_keys = ("ppg_hr", "ppg_rr_int", "pulse_st", "pulse_midt", "pulse_endt", "pulse_height", "pulse_width", "ppg_hrv")
+                wl_attrs = ("csv_ppg_hr", "csv_ppg_rr_int", "csv_pulse_st", "csv_pulse_midt", "csv_pulse_endt", "csv_pulse_height", "csv_pulse_width", "csv_ppg_hrv")
+                for nm, wl in wl_map.items():
+                    for flat_key, attr in zip(flat_keys, wl_attrs):
+                        val = packet.get(f"{nm}_{flat_key}") or (packet.get(flat_key) if nm == "950nm" else None)
+                        getattr(wl, attr).append(val)
 
         self.curve_950.setData(self.wl_950.plot_buffer)
         self.curve_810.setData(self.wl_810.plot_buffer)

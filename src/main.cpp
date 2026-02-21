@@ -164,7 +164,6 @@ void task_debug(void*);         // Runs MQTT connection, acquisition and filteri
 /*------- --------- -------*/ 
 
 
-
 void setup(){
 	
 	Serial.begin(460800);
@@ -209,20 +208,20 @@ void setup(){
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
-        WiFi.begin(ssid, password);
-        Serial.print("SETUP: Connecting to WiFi.");
-        while (WiFi.status() != WL_CONNECTED) {
-            delay(500);
-            Serial.print(".");
-        }
-        Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
-        mqtt_client.connect("SEAM-BP-DebugClient");
-        delay(2000);
-        if(mqtt_client.connected()){
-            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
-        } else {
-            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
-        }
+        // WiFi.begin(ssid, password);
+        // Serial.print("SETUP: Connecting to WiFi.");
+        // while (WiFi.status() != WL_CONNECTED) {
+        //     delay(500);
+        //     Serial.print(".");
+        // }
+        // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        // mqtt_client.connect("SEAM-BP-DebugClient");
+        // delay(2000);
+        // if(mqtt_client.connected()){
+        //     Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+        // } else {
+        //     Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+        // }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
         xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
@@ -411,6 +410,7 @@ void task_data_transmit(void* param){
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
             Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            //transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
         xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
@@ -565,6 +565,8 @@ void task_debug(void* param){
     uint16_t k = 0;
     bool lop, lon;
     bool asleep;
+    static uint32_t last_ppg_rate_check_ms = 0;
+    static uint32_t last_ppg_numSamp = 0;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -637,6 +639,10 @@ void task_debug(void* param){
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
+}
+
+void transmit_data(){
+    /* Checks */
 }
 
 void sensor_init(){
@@ -718,8 +724,8 @@ void ppg_update() {
         float input = (float)(raw_sample.val);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
         }
         if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
             //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
@@ -728,9 +734,6 @@ void ppg_update() {
             meas2_ready = false;
             meas3_ready = false;
             nsamp_ppg++;
-        }
-        if(ppg_950.features_ready){
-            ppg_features_ready = true;
         }
     }
 }

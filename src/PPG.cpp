@@ -144,16 +144,19 @@ void PPG::detectPeak() {
     //     diagMinDeriv = 0;
     //     diagMaxDeriv = 0;
     // #endif
+=======
+#if DEBUG == 1
+    if (filtDerivative[0] < diagMinDeriv) diagMinDeriv = filtDerivative[0];
+    if (filtDerivative[0] > diagMaxDeriv) diagMaxDeriv = filtDerivative[0];
+#endif
 
-    // set all positive derivatives to 0
-    if (filtDerivative[0] > 0) {
-       filtDerivative[0] = 0;       
-    }
-    
-    windowSend = false; 
+    if (filtDerivative[0] > 0) filtDerivative[0] = 0;
+>>>>>>> e9fe2732cf45d9806f8e57967fcc86a39fa4ab1c
+
     bool pulse_completed = false;
+    const char* csvEvent = "";
 
-    switch(procState) {
+    switch (procState) {
         case INIT_PPG:
             if (filtDerivative[0] <= PPG_DER_THRESHOLD && filtDerivative[1] > PPG_DER_THRESHOLD) {
                 currentMaxDiff = filtDerivative[0];
@@ -161,30 +164,21 @@ void PPG::detectPeak() {
                 candidatePulseWidth = 1;
                 currentMaxSlopeVal = filteredSample[0];
                 procState = PEAK_CANDIDATE_PPG;
+                csvEvent = "SLOPE_CROSS";
             }
         break;
 
         case SEARCH_PEAK_PPG:
-        // Detect Pulse End 
-        if (heartbeat && filtDerivative[0] >= 0.0 && filtDerivative[1] < 0.0)  {
-                
+            if (heartbeat && filtDerivative[0] >= 0.0 && filtDerivative[1] < 0.0) {
                 postZeroCrossInd = numSamp;
                 pulseEndIndices[numPulseEnds % MAX_ZERO_CROSSINGS] = postZeroCrossInd;
                 pulseEndValues[numPulseEnds % MAX_ZERO_CROSSINGS] = filteredSample[0];
-                if (numPulseEnds < MAX_ZERO_CROSSINGS) {
-                    numPulseEnds++;
-                }
-                
-                testEnd = 10000;
-                uint64_t pulseEndTime = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-                currentFeatures.pulse_endt = pulseEndTime;
-                
-                #if DEBUG == 1
-                       // Serial.printf("[DEBUG][%s] Pulse End detected at postZeroCrossIndex: %d, End Time: %llu ms\n", label, postZeroCrossInd, pulseEndTime);      
-                #endif
+                if (numPulseEnds < MAX_ZERO_CROSSINGS) numPulseEnds++;
 
+                currentFeatures.pulse_endt = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
                 heartbeat = false;
                 pulse_completed = true;
+                csvEvent = "PEAK_END";
         } 
         // Detect maximum slope
         if (filtDerivative[0] <= PPG_DER_THRESHOLD && filtDerivative[1] >= PPG_DER_THRESHOLD) {
@@ -193,6 +187,7 @@ void PPG::detectPeak() {
                 currentMaxSlopeVal = filteredSample[0];
                 candidatePulseWidth = 1;
                 procState = PEAK_CANDIDATE_PPG;
+                csvEvent = "SLOPE_CROSS";
         }
         break;
         
@@ -210,8 +205,8 @@ void PPG::detectPeak() {
                     if(skip_peak) { skip_peak = false; return; }
                     uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
-                            maxDiff = currentMaxDiff;
-                            testMaxDiff = 10000;
+                        csvEvent = "PEAK_START";
+                        peakFlag = 100000;   // Only mark accepted peaks (rejects dicrotic notch ~8 samples later)
                             int startIndex = indMaxDiff;
                             int samplesAgoStart = 0;
                             
@@ -223,48 +218,7 @@ void PPG::detectPeak() {
                                     pulseStartVal = filteredHistory[histIdx];
                                     break;
                                 }
-                            }
-                            
-                            preZeroCrossInd = startIndex;
-                            testPeak = 10000;
-                            pulseStartIndices[numPulseStarts % MAX_ZERO_CROSSINGS] = preZeroCrossInd;
-                            pulseStartValues[numPulseStarts % MAX_ZERO_CROSSINGS] = pulseStartVal;
-                            if (numPulseStarts < MAX_ZERO_CROSSINGS) numPulseStarts++;
-                            
-                            // Calculate and save pulse start time
-                            uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-                            currentFeatures.pulse_st = pulseStartTime;
-                            
-                            // RR interval from timestamps
-                            uint64_t rr_timestamp = 0;
-                            uint32_t rr_samples = 0;
-                            uint64_t rr_from_samples = 0;
-                            if (lastPulseStartTime != 0) {
-                                rr_timestamp = currentFeatures.pulse_st - lastPulseStartTime;
-                                rr_samples = startIndex - lastPulseStartIndex;
-                                rr_from_samples = (uint64_t)rr_samples * 1000ULL / (uint64_t)fs;
-                                currentFeatures.ppg_rr_int = rr_timestamp;
-                            }
-                            lastPulseStartTime = pulseStartTime;
-                            lastPulseStartIndex = startIndex;
-
-                            // Calculate pulse mid time (timestamp at max slope)
-                            int32_t samplesAgoMid = numSamp - indMaxDiff;
-                            uint64_t currentPulseMidTime = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-                            currentFeatures.pulse_midt = currentPulseMidTime;
-                            lastindMaxDiff = indMaxDiff;
-
-                            // flag 
-                            heartbeat = true;
-
-                          
-                        
-                            // Circular buffer: overwrite old entries when full
-                            slopeIndices[numSlopes % MAX_SLOPE_BUFFER] = indMaxDiff;
-                            slopeValues[numSlopes % MAX_SLOPE_BUFFER] = currentMaxSlopeVal;
-                            if (numSlopes < MAX_SLOPE_BUFFER) {
-                                numSlopes++;
-                            }
+<<<<<<< HEAD
                             #if DEBUG == 1
                           // Serial.printf("[DEBUG][%s] Pulse Start at sample %d, Time: %llu ms\n", label, startIndex, pulseStartTime);
                           // Serial.printf("[DEBUG][%s] Pulse Mid   at sample %d, Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
@@ -277,6 +231,41 @@ void PPG::detectPeak() {
                             #endif
                         
                    }
+=======
+                            
+                        }
+
+                        preZeroCrossInd = startIndex;
+                        pulseStartIndices[numPulseStarts % MAX_ZERO_CROSSINGS] = preZeroCrossInd;
+                        pulseStartValues[numPulseStarts % MAX_ZERO_CROSSINGS] = pulseStartVal;
+                        if (numPulseStarts < MAX_ZERO_CROSSINGS) numPulseStarts++;
+
+                        uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        currentFeatures.pulse_st = pulseStartTime;
+
+                        uint64_t rr_timestamp = 0;
+                        uint32_t rr_samples = 0;
+                        if (lastPulseStartTime != 0) {
+                            rr_timestamp = currentFeatures.pulse_st - lastPulseStartTime;
+                            rr_samples = startIndex - lastPulseStartIndex;
+                            currentFeatures.ppg_rr_int = rr_timestamp;
+                        }
+
+                        lastPulseStartTime = pulseStartTime;
+                        lastPulseStartIndex = startIndex;
+
+                        // Set flags on correct sample numbers (buffer allows delayed update)
+                        if (numSamp - indMaxDiff < CSV_BUF_SIZE)
+                            csvBuf[indMaxDiff % CSV_BUF_SIZE].peakFlag = 100000;
+                        if (numSamp - startIndex < CSV_BUF_SIZE)
+                            csvBuf[startIndex % CSV_BUF_SIZE].startFlag = 100000;
+
+                        int32_t samplesAgoMid = numSamp - indMaxDiff;
+                        currentFeatures.pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        lastindMaxDiff = indMaxDiff;
+                        heartbeat = true;
+                    }
+>>>>>>> e9fe2732cf45d9806f8e57967fcc86a39fa4ab1c
                 }
                 procState = SEARCH_PEAK_PPG;
             }
@@ -343,69 +332,15 @@ void PPG::detectPeak() {
         // Reset flag
         pulse_completed = false;
     }     
-}
 
-
-void PPG::capturePeakWindow() {
-    if (windowSend || !historyInitialized) return;  // prevent overlap
-
-    capturingWindow = true;
-         // pause new writes during copy
-
-    // Get index of the last valid sample (the current sample at peak)
-    
-    int32_t samplesAgo = numSamp - indMaxDiff;
-    int32_t peakIndex = (int32_t)(windowIndex - samplesAgo - 1);
-    if (peakIndex < 0) peakIndex += WINDOW_SIZE;
-    
-    // DEBUGGING ----------------------------------
-    Serial.print("[DEBUG] Peak Index in Circular Buffer: ");
-    Serial.println(peakIndex);
-    // --------------------------------------------
-
-    // Fill the window around the detected peak
-    for (uint16_t i = 0; i < WINDOW_SIZE; i++) {
-    int32_t offset = i - PRE_PEAK;  // negative before, positive after
-    int32_t idx = peakIndex + offset;
-    peakWindow[i] = windowBuffer[idx];
-}
-
-    // DEBUGGING ----------------------------------
-    Serial.print("[DEBUG] Center sample (index ");
-    Serial.print(PRE_PEAK);
-    Serial.print("): ");
-    Serial.println(peakWindow[PRE_PEAK], 4);
-    // --------------------------------------------
-
-    if (!fullWindowReady) {
-        if (fiveSecIndex + WINDOW_SIZE <= 1250) {
-            for (uint16_t i = 0; i < WINDOW_SIZE; i++) {
-                fiveSecWindow[fiveSecIndex + i] = peakWindow[i];
-            }
-            fiveSecIndex += WINDOW_SIZE;
-        }
-
-        if (fiveSecIndex + WINDOW_SIZE > 1250) {
-            fullWindowReady = true;
-            Serial.println("[BATCH] Large Buffer Full! Ready to read.");
-            sendWindow();
-        }
+#if PPG_CSV_LOG
+    {
+      //  int wavelength = atoi(label);
+       // if (wavelength == 950) {
+       //     Serial.printf("%d,%u,%llu,%.4f,%d,%.4f\n",
+       //         wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv);
+       // }
+      //  peakFlag = 0;
     }
-
-
-    capturingWindow = false;    // resume writes
-    windowSend = true;
+#endif
 }
-
-
-bool PPG::getPeakWindow(float* buffer) {
-    if(!fullWindowReady) return false;
-    for(uint16_t i=0; i < 1250; i++){
-        buffer[i] = fiveSecWindow[i];
-    }
-    fullWindowReady = false;
-    fiveSecIndex = 0;
-    Serial.println("[BATCH] Buffer Read and Reset.");
-    return true;
-}
-
