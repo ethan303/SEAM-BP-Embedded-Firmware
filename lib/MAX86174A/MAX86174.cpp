@@ -115,6 +115,11 @@ void MAX86174::setup()
 
     delay(10);
 
+    // Configure interrupt pin INTB upon frame ready
+    writeRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_1, 0b01000000); // Enable frame ready interrupt
+    writeRegister8(_i2caddr, MAX86174_PIN_FUNC_CONFIG, 0x06); // Falling edge of TRIG pin (default), INTB self clearing after 244us
+
+
     // Send SYSTEM_SYNC to start measurements
     // This is REQUIRED to start the measurement sequence after configuration
     writeRegister8(_i2caddr, MAX86174_SYSTEM_SYNC, 0x01);
@@ -174,6 +179,12 @@ uint8_t MAX86174::status() {
     return status1;
 }
 
+void MAX86174::get_frame(){
+    byte readPointer = getReadPointer();
+    byte writePointer = getWritePointer();
+    Serial.printf("Number of samples from MAX86174A: %d\n", writePointer-readPointer);
+}
+
 uint16_t MAX86174::check() {
     byte readPointer = getReadPointer();
     byte writePointer = getWritePointer();
@@ -223,33 +234,22 @@ uint16_t MAX86174::check() {
     if (numberOfSamples < 0) numberOfSamples += 256; //Wrap condition
 
     //We now have the number of readings, now calc bytes to read
-    //For this example we are just doing Red and IR (3 bytes each)
-    int bytesLeftToRead = numberOfSamples * num_active_channels * 3;
-    //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
+    int bytesLeftToRead = numberOfSamples;
 
     // Always read in groups of 3 bytes
     uint8_t fifo_test[3];
     
-
     //Get ready to read a burst of data from the FIFO register
     _i2cPort->beginTransmission(_i2caddr);
     _i2cPort->write(MAX86174_FIFO_DATA);
     _i2cPort->endTransmission();
 
-    //We may need to read as many as 288 bytes so we read in blocks no larger than I2C_BUFFER_LENGTH
-    //I2C_BUFFER_LENGTH changes based on the platform. 64 bytes for SAMD21, 32 bytes for Uno.
     //Wire.requestFrom() is limited to BUFFER_LENGTH which is 32 on the Uno
     //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
     while (bytesLeftToRead > 0)
     {
-        //Serial.printf("bytesLeftToRead: %d\n", bytesLeftToRead);
       int toGet = bytesLeftToRead;
-      if (toGet > I2C_BUFFER_LENGTH)
-      {
-        //If toGet is 32 this is bad because we read 6 bytes (Red+IR * 3 = 6) at a time
-        //32 % 6 = 2 left over. We don't want to request 32 bytes, we want to request 30.
-        //32 % 9 (Red+IR+GREEN) = 5 left over. We want to request 27.
-
+      if (toGet > I2C_BUFFER_LENGTH){
         toGet = I2C_BUFFER_LENGTH - (I2C_BUFFER_LENGTH % (num_active_channels * 3)); //Trim toGet to be a multiple of the samples we need to read
       }
 
@@ -260,8 +260,6 @@ uint16_t MAX86174::check() {
 
       while (toGet > 0)
       {
-        // sense.head++; //Advance the head of the storage struct
-        // sense.head %= STORAGE_SIZE; //Wrap condition
 
         byte temp[sizeof(int32_t)]; //Array of 4 bytes that we will convert into long
         int32_t tempLong;
@@ -276,6 +274,7 @@ uint16_t MAX86174::check() {
         //Convert array to long
         memcpy(&tempLong, temp, sizeof(tempLong));
         // Extract Tag
+        //Serial.printf("TEMP LONG: 0x%08X\n", tempLong);
         tempTag = temp[2] & 0xF0;
 
         tempLong &= 0x000FFFFF; //Zero out all but 20 bits // Future elijah needs to not discard the tag
@@ -286,10 +285,14 @@ uint16_t MAX86174::check() {
         current_sample.tag = tempTag;
 
 
-        if (tempTag != MAX86174_TAG_MARK_INVALID)
-        samples.push_back(current_sample);
+        if (tempTag != MAX86174_TAG_MARK_INVALID){
+            samples.push_back(current_sample);
+        } else {
+            Serial.printf("TAG MARK INVALID");
+        }
+        
 
-        toGet -= num_active_channels * 3;
+        toGet -= 3;
       }
     } //End while (bytesLeftToRead > 0)
   } //End readPtr != writePtr

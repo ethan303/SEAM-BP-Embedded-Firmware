@@ -19,11 +19,11 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "Student5"
-#define password "Go Chargers!"
+#define ssid "Casa de Willis"
+#define password ""
 
 // MQTT Credentials:
-#define broker_id "10.86.24.213"
+#define broker_id "192.168.30.122"
 #define broker_port 1883
 
 // Event group bits for event tasks
@@ -35,7 +35,7 @@
 #define BLE_BIT             (1 << 5)
 
 #define BASELINE_UNSTABLE_THRESH_ECG 2500000
-#define BASELINE_UNSTABLE_THRESH_PPG 20000 // NEED TO CHANGE THIS
+#define BASELINE_UNSTABLE_THRESH_PPG 2000000 // NEED TO CHANGE THIS
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor

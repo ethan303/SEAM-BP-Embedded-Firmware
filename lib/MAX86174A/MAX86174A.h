@@ -215,6 +215,8 @@
 #define MAX86174_LED2_COMPB_EN 0b00000010
 #define MAX86174_LED1_COMPB_EN 0b00000001
 
+#define MAX86174_INTERRUPT_ENABLE_1 0x58
+
 typedef enum
 {
   MAX86174_TAG_MEAS1_PPG1 = 0x00,
@@ -261,6 +263,7 @@ public:
     void readSamples();
     void printConfig();
 
+    void get_frame();
     uint16_t check();
     std::deque<ppg_sample> samples;
     // ----------------------------------------------------------------------------------------

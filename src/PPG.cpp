@@ -133,17 +133,17 @@ void PPG::detectPeak() {
     }
 
     // Periodic derivative diagnostic (every 100 samples = 1 sec at 100Hz)
-    #if DEBUG == 1
-    if (filtDerivative[0] < diagMinDeriv) diagMinDeriv = filtDerivative[0];
-    if (filtDerivative[0] > diagMaxDeriv) diagMaxDeriv = filtDerivative[0];
-        const char* stateStr = (procState == INIT_PPG) ? "INIT" :
-                               (procState == SEARCH_PEAK_PPG) ? "SEARCH_PEAK" :
-                               (procState == PEAK_CANDIDATE_PPG) ? "PEAK_CANDIDATE" : "UNKNOWN";
-        Serial.printf("[DIAG][%s] n=%u | deriv range [%.2f, %.2f] | threshold=%.2f | state=%s | filt=%.2f\n",
-            label, numSamp, diagMinDeriv, diagMaxDeriv, PPG_DER_THRESHOLD, stateStr, filteredSample[0]);
-        diagMinDeriv = 0;
-        diagMaxDeriv = 0;
-    #endif
+    // #if DEBUG == 1
+    // if (filtDerivative[0] < diagMinDeriv) diagMinDeriv = filtDerivative[0];
+    // if (filtDerivative[0] > diagMaxDeriv) diagMaxDeriv = filtDerivative[0];
+    //     const char* stateStr = (procState == INIT_PPG) ? "INIT" :
+    //                            (procState == SEARCH_PEAK_PPG) ? "SEARCH_PEAK" :
+    //                            (procState == PEAK_CANDIDATE_PPG) ? "PEAK_CANDIDATE" : "UNKNOWN";
+    //     Serial.printf("[DIAG][%s] n=%u | deriv range [%.2f, %.2f] | threshold=%.2f | state=%s | filt=%.2f\n",
+    //         label, numSamp, diagMinDeriv, diagMaxDeriv, PPG_DER_THRESHOLD, stateStr, filteredSample[0]);
+    //     diagMinDeriv = 0;
+    //     diagMaxDeriv = 0;
+    // #endif
 
     // set all positive derivatives to 0
     if (filtDerivative[0] > 0) {
@@ -207,7 +207,7 @@ void PPG::detectPeak() {
             } else {
                 if (candidatePulseWidth >= 4) {
                     // Check if at least minimum number of samples have passed since last maxDiff or if first detected max diff
-                    if(skip_peak) { return; }
+                    if(skip_peak) { skip_peak = false; return; }
                     uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                             maxDiff = currentMaxDiff;
@@ -269,10 +269,10 @@ void PPG::detectPeak() {
                           // Serial.printf("[DEBUG][%s] Pulse Start at sample %d, Time: %llu ms\n", label, startIndex, pulseStartTime);
                           // Serial.printf("[DEBUG][%s] Pulse Mid   at sample %d, Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
                             if (rr_timestamp > 0) {
-                               // Serial.printf("[%s] RR (timestamp): %llu ms | RR (samples): %u samp = %llu ms | BPM(ts): %.2f | BPM(samp): %.2f\n",
-                               //     label, rr_timestamp, rr_samples, rr_from_samples,
-                              //      60000.0f / (float)rr_timestamp,
-                               //     60000.0f / (float)rr_from_samples);
+                               Serial.printf("[%s] RR (timestamp): %llu ms | RR (samples): %u samp = %llu ms | BPM(ts): %.2f | BPM(samp): %.2f\n",
+                                   label, rr_timestamp, rr_samples, rr_from_samples,
+                                   60000.0f / (float)rr_timestamp,
+                                   60000.0f / (float)rr_from_samples);
                             }
                             #endif
                         
@@ -294,6 +294,7 @@ void PPG::detectPeak() {
                 procState = prevProcState; // Go back to previous state
                 skip_peak = true;
             } else {
+                Serial.printf("UNSTABLE PPG!\n");
                 procState = UNSTABLE_PPG;
             }
         break;
