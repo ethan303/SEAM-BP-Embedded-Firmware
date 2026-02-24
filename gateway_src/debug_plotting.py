@@ -39,6 +39,14 @@ class Topics:
 class WavelengthData:
     plot_buffer: np.ndarray = field(default_factory=lambda: np.zeros(PPG_WINDOW_SIZE))
     csv_buf: list = field(default_factory=list)
+    csv_ppg_hr: list = field(default_factory=list)
+    csv_ppg_rr_int: list = field(default_factory=list)
+    csv_pulse_st: list = field(default_factory=list)
+    csv_pulse_midt: list = field(default_factory=list)
+    csv_pulse_endt: list = field(default_factory=list)
+    csv_pulse_height: list = field(default_factory=list)
+    csv_pulse_width: list = field(default_factory=list)
+    csv_ppg_hrv: list = field(default_factory=list)
 
 
 class DebugWindow(QMainWindow):
