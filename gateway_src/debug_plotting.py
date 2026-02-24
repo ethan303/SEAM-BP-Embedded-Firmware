@@ -17,7 +17,7 @@ DOWN_SAMPLE = 1
 # Min Y range (raw ADC): keep low so autoscale+padding is used (floor only when range < this)
 MIN_ECG_Y_RANGE = 50000
 MIN_PPG_Y_RANGE = 15000
-Y_PADDING = 0.001   # fallback when plot doesn't pass its own padding
+Y_PADDING = 0.0001   # fallback when plot doesn't pass its own padding
 # ECG: use only last N samples for Y range → instant focus on recent beats
 ECG_RANGE_TAIL_SAMPLES = 200   # ~1 s at 200 Hz
 # PPG: use only last N samples for Y range → instant focus when you touch
@@ -25,8 +25,8 @@ PPG_RANGE_TAIL_SAMPLES = 80
 # ECG/PPG padding: only used when tail range >= MIN_*_Y_RANGE (else we force min range)
 ECG_PADDING_BELOW = 0.05
 ECG_PADDING_ABOVE = 0.05
-PPG_PADDING_BELOW = 0.001
-PPG_PADDING_ABOVE = 0.001
+PPG_PADDING_BELOW = 0.0001
+PPG_PADDING_ABOVE = 0.0001
 
 # MQTT Topics
 class Topics:
@@ -95,44 +95,45 @@ class DebugWindow(QMainWindow):
 
     def closeEvent(self, event):
         # Will be called either when the application window is closed
-        current_date = datetime.now().strftime("%m-%d_%H-%M")
-        csv_filename = str(current_date) + "_seambp_debug_data.csv"
-        print("Writing debug data to file " + csv_filename)
-        with open(csv_filename, 'w', newline='') as csvfile:
-            csv_writer = csv.writer(csvfile, delimiter=',')
-            csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670nm",
-                                "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)",
-                                "PPG HR", "PPG RR Int", "Pulse Start", "Pulse Mid", "Pulse End", "Pulse Height", "Pulse Width", "PPG HRV"])
-            n_ecg = len(self.csv_buf_ecg)
-            n_ppg = len(self.wl_950.csv_buf)
-            n = max(n_ecg, n_ppg)
-            if n == 0:
-                print("No data to write")
-            for i in range(n):
-                ts_ecg = self.timestamp_ecg[i] if i < n_ecg else ""
-                ecg = self.csv_buf_ecg[i] if i < n_ecg else ""
-                ts_ppg = self.timestamp_ppg[i] if i < n_ppg else ""
-                p950 = self.wl_950.csv_buf[i] if i < n_ppg else ""
-                p810 = self.wl_810.csv_buf[i] if i < n_ppg else ""
-                p670 = self.wl_670.csv_buf[i] if i < n_ppg else ""
-                rrint_ecg = self.csv_buf_rrint[i] if i < len(self.csv_buf_rrint) else ""
-                rp_amp_ecg = self.csv_buf_rpeak[i] if i < len(self.csv_buf_rpeak) else ""
-                bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
-                hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
-                hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
-                ppg_hr = self.csv_ppg_hr[i] if i < len(self.csv_ppg_hr) else ""
-                ppg_rr = self.csv_ppg_rr_int[i] if i < len(self.csv_ppg_rr_int) else ""
-                pulse_st = self.csv_pulse_st[i] if i < len(self.csv_pulse_st) else ""
-                pulse_midt = self.csv_pulse_midt[i] if i < len(self.csv_pulse_midt) else ""
-                pulse_endt = self.csv_pulse_endt[i] if i < len(self.csv_pulse_endt) else ""
-                pulse_height = self.csv_pulse_height[i] if i < len(self.csv_pulse_height) else ""
-                pulse_width = self.csv_pulse_width[i] if i < len(self.csv_pulse_width) else ""
-                ppg_hrv = self.csv_ppg_hrv[i] if i < len(self.csv_ppg_hrv) else ""
+        pass # for showcase, don't save peoples data if they touch it....
+        # current_date = datetime.now().strftime("%m-%d_%H-%M")
+        # csv_filename = str(current_date) + "_seambp_debug_data.csv"
+        # print("Writing debug data to file " + csv_filename)
+        # with open(csv_filename, 'w', newline='') as csvfile:
+        #     csv_writer = csv.writer(csvfile, delimiter=',')
+        #     csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670nm",
+        #                         "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)",
+        #                         "PPG HR", "PPG RR Int", "Pulse Start", "Pulse Mid", "Pulse End", "Pulse Height", "Pulse Width", "PPG HRV"])
+        #     n_ecg = len(self.csv_buf_ecg)
+        #     n_ppg = len(self.wl_950.csv_buf)
+        #     n = max(n_ecg, n_ppg)
+        #     if n == 0:
+        #         print("No data to write")
+        #     for i in range(n):
+        #         ts_ecg = self.timestamp_ecg[i] if i < n_ecg else ""
+        #         ecg = self.csv_buf_ecg[i] if i < n_ecg else ""
+        #         ts_ppg = self.timestamp_ppg[i] if i < n_ppg else ""
+        #         p950 = self.wl_950.csv_buf[i] if i < n_ppg else ""
+        #         p810 = self.wl_810.csv_buf[i] if i < n_ppg else ""
+        #         p670 = self.wl_670.csv_buf[i] if i < n_ppg else ""
+        #         rrint_ecg = self.csv_buf_rrint[i] if i < len(self.csv_buf_rrint) else ""
+        #         rp_amp_ecg = self.csv_buf_rpeak[i] if i < len(self.csv_buf_rpeak) else ""
+        #         bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
+        #         hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
+        #         hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
+        #         ppg_hr = self.csv_ppg_hr[i] if i < len(self.csv_ppg_hr) else ""
+        #         ppg_rr = self.csv_ppg_rr_int[i] if i < len(self.csv_ppg_rr_int) else ""
+        #         pulse_st = self.csv_pulse_st[i] if i < len(self.csv_pulse_st) else ""
+        #         pulse_midt = self.csv_pulse_midt[i] if i < len(self.csv_pulse_midt) else ""
+        #         pulse_endt = self.csv_pulse_endt[i] if i < len(self.csv_pulse_endt) else ""
+        #         pulse_height = self.csv_pulse_height[i] if i < len(self.csv_pulse_height) else ""
+        #         pulse_width = self.csv_pulse_width[i] if i < len(self.csv_pulse_width) else ""
+        #         ppg_hrv = self.csv_ppg_hrv[i] if i < len(self.csv_ppg_hrv) else ""
 
-                csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg,
-                                    hr_ecg, hrv_ecg, ppg_hr, ppg_rr, pulse_st, pulse_midt, pulse_endt,
-                                    pulse_height, pulse_width, ppg_hrv])
-        print("Wrote data to file -> ", csv_filename)
+        #         csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg,
+        #                             hr_ecg, hrv_ecg, ppg_hr, ppg_rr, pulse_st, pulse_midt, pulse_endt,
+        #                             pulse_height, pulse_width, ppg_hrv])
+        # print("Wrote data to file -> ", csv_filename)
 
     def setup_plots(self):
         pg.setConfigOption('background', '#0d0d0d')
@@ -274,7 +275,7 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "192.168.30.122"
+        self.broker = "10.86.24.213"
         self.port = 1883
 
         # MQTT definitions
