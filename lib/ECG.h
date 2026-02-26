@@ -18,6 +18,7 @@ struct ecg_features {
   int64_t baseline_amplitude;
   int32_t heart_rate;
   float hrv_ms = 0;
+  uint64_t abs_peak_time;
 };
 
 

@@ -159,7 +159,6 @@ void task_ppg_acquire(void*);
 
 // -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
-void task_ble_showcase(void*);  // Low-priority BLE advertising for showcase (battery + optional HR/HRV from queue)
 /*------- --------- -------*/ 
 
 
@@ -224,7 +223,6 @@ void setup(){
         }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        xTaskCreatePinnedToCore(task_ble_showcase, "BLEShowcase", 4096, NULL, 5, &bleShowcaseTask_h, 1); // Low priority (5) for showcase
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
         attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
     #else
@@ -465,50 +463,7 @@ void task_housekeeping(void* param){
     }
 }
 
-void task_ble_showcase(void* param){
-    struct ble_packet incoming_ble_packet;
-    uint8_t data_to_send[BLE_MFG_DATA_LEN] = {0, 0, 0};
-    uint8_t in_block[16] = {0};
-    uint8_t out_block[16] = {0};
-    uint8_t encrypted_ble_data[BLE_MFG_DATA_LEN] = {0, 0, 0};
-    const uint32_t BATTERY_UPDATE_MS = 5000;
-    uint32_t last_battery_update = 0;
 
-    advertising->start();
-    Serial.printf("BLE SHOWCASE: Advertising started, low-priority queue receive\n");
-
-    for(;;){
-        if(xQueueReceive(bleQueue_h, &incoming_ble_packet, pdMS_TO_TICKS(500))){
-            if(incoming_ble_packet.packet_type == BLE_ECG){
-                int hr = (int)(incoming_ble_packet.hr);
-                data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
-                int hrv = (int)(incoming_ble_packet.hrv);
-                data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv);
-            } else {
-                int bl = (int)(incoming_ble_packet.battery_level);
-                data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
-            }
-            memcpy(in_block, data_to_send, 3);
-            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
-            memcpy(encrypted_ble_data, out_block, 3);
-            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
-        }
-
-        uint32_t now = millis();
-        if((now - last_battery_update) >= BATTERY_UPDATE_MS){
-            last_battery_update = now;
-            float bat = current_battery();
-            int bl = (int)bat;
-            data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
-            memcpy(in_block, data_to_send, 3);
-            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
-            memcpy(encrypted_ble_data, out_block, 3);
-            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
-}
 
 void task_ecg_acquire(void* param){
     int32_t ecg_adc_val;
@@ -612,6 +567,8 @@ void task_debug(void* param){
     bool asleep;
     static uint32_t last_ppg_rate_check_ms = 0;
     static uint32_t last_ppg_numSamp = 0;
+    static uint64_t curr_ecg_ptime = 0;
+    static bool have_ecg_ptime = false;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -642,6 +599,8 @@ void task_debug(void* param){
                         ecg_feature_json["baseline_amplitude"] = myECG.ECG_Features.baseline_amplitude;
                         ecg_feature_json["heart_rate"] = myECG.ECG_Features.heart_rate;
                         ecg_feature_json["hrv_ms"] = myECG.ECG_Features.hrv_ms;
+                        curr_ecg_ptime = myECG.ECG_Features.abs_peak_time;
+                        have_ecg_ptime = true;
                         serializeJson(ecg_feature_json, ecg_features);
                         mqtt_client.publish("seambp/uah/ecg_features", ecg_features.c_str());
                     }
@@ -673,6 +632,10 @@ void task_debug(void* param){
                 ppg_feature_json.clear();
 
                 if (ppg_950.features_ready) {
+                    // PTT = pulse_midt - curr_ecg_ptime (ms). Only when we have a recent ECG R-peak.
+                    if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                        ppg_feature_json["PTT"] = (int64_t)(ppg_950.currentFeatures.pulse_midt - curr_ecg_ptime);
+                    }
                     ppg_950.features_ready = false;
                     ppg_feature_json["wavelength"] = "950nm";
                     ppg_feature_json["950nm_ppg_hr"] = ppg_950.currentFeatures.ppg_hr;

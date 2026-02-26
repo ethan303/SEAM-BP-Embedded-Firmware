@@ -462,6 +462,8 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     - Heart Rate (bpm) -> OVER BLE
     - Heart Rate Variability (ms) -> OVER BLE
     */
+    // If we go back, the time of the peak (system time) is (millis() - true_peak_index*(1/200)*1000)
+    ECG_Features.abs_peak_time = (millis() - true_peak_index*(1/200.0f)*1000);
     ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
     if(ECG_Features.rr_interval_ms == 0){
         ECG_Features.heart_rate = 0; // Clamp to 0 to avoid potential div by 0

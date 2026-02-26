@@ -13,7 +13,7 @@ extern SemaphoreHandle_t i2c_lock;
 void PPG::update(float input) {
     lpFilter(input);
     numSamp++;
-    timestamp = (uint64_t)numSamp * 1000ULL / (uint64_t)fs;
+    timestamp = (uint64_t)millis();  // Use millis() so PTT matches ECG abs_peak_time (same time base)
     update_baseline();
     detectPeak();
 }
@@ -48,6 +48,11 @@ PPG::PPG(const char* name) : label(name) {
     historyInitialized = false;
     currentMaxSlopeVal = 0.0;
     procState = INIT_PPG;
+    if(strcmp(name, "670nm") == 0){
+        // Need to adjust threshold for 670 (less)
+        PPG_DER_THRESHOLD = 75;
+    }
+    
 }
 
 void PPG::lpFilter(float input) {
@@ -201,7 +206,7 @@ void PPG::detectPeak() {
                         lastPulseStartTime = pulseStartTime;
                         lastPulseStartIndex = startIndex;
 
-                        // Set flags on correct sample numbers (buffer allows delayed update)
+                        // Set flags on correct sample numbers (buffer allows delayed updahistoryTimestampste)
                         if (numSamp - indMaxDiff < CSV_BUF_SIZE)
                             csvBuf[indMaxDiff % CSV_BUF_SIZE].peakFlag = 100000;
                         if (numSamp - startIndex < CSV_BUF_SIZE)
@@ -209,6 +214,7 @@ void PPG::detectPeak() {
 
                         int32_t samplesAgoMid = numSamp - indMaxDiff;
                         currentFeatures.pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
                         features_ready = true;
@@ -302,12 +308,12 @@ void PPG::detectPeak() {
 
 #if PPG_CSV_LOG
     {
-       int wavelength = atoi(label);
-       if (wavelength == 950) {
-           Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
-               wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
-       }
-       peakFlag = 0;
+    //    int wavelength = atoi(label);
+    //    if (wavelength == 950) {
+    //        Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
+    //            wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
+    //    }
+    //    peakFlag = 0;
     }
 #endif
 }

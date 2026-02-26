@@ -95,6 +95,7 @@ class DebugWindow(QMainWindow):
         self.csv_pulse_height_670 = []
         self.csv_pulse_width_670 = []
         self.csv_ppg_hrv_670 = []
+        self.csv_ptt = []  # Pulse Transit Time (950nm-based)
 
         self.setup_plots()
 
@@ -105,7 +106,7 @@ class DebugWindow(QMainWindow):
         with open(csv_filename, 'w', newline='') as csvfile:
             csv_writer = csv.writer(csvfile, delimiter=',')
             csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670nm",
-                                "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)",
+                                "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)", "PTT (950nm)",
                                 "PPG HR 950nm", "PPG RR Int 950nm", "Pulse Start 950nm", "Pulse Mid 950nm", "Pulse End 950nm", "Pulse Height 950nm", "Pulse Width 950nm", "PPG HRV 950nm",
                                 "PPG HR 810nm", "PPG RR Int 810nm", "Pulse Start 810nm", "Pulse Mid 810nm", "Pulse End 810nm", "Pulse Height 810nm", "Pulse Width 810nm", "PPG HRV 810nm",
                                 "PPG HR 670nm", "PPG RR Int 670nm", "Pulse Start 670nm", "Pulse Mid 670nm", "Pulse End 670nm", "Pulse Height 670nm", "Pulse Width 670nm", "PPG HRV 670nm"])
@@ -126,6 +127,7 @@ class DebugWindow(QMainWindow):
                 bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
                 hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
                 hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
+                ptt = self.csv_ptt[i] if i < len(self.csv_ptt) else ""
                 ppg_hr_950 = self.csv_ppg_hr_950[i] if i < len(self.csv_ppg_hr_950) else ""
                 ppg_rr_int_950 = self.csv_ppg_rr_int_950[i] if i < len(self.csv_ppg_rr_int_950) else ""
                 pulse_st_950 = self.csv_pulse_st_950[i] if i < len(self.csv_pulse_st_950) else ""
@@ -152,7 +154,7 @@ class DebugWindow(QMainWindow):
                 ppg_hrv_670 = self.csv_ppg_hrv_670[i] if i < len(self.csv_ppg_hrv_670) else ""
 
                 csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg,
-                                    hr_ecg, hrv_ecg, ppg_hr_950, ppg_rr_int_950, pulse_st_950, pulse_midt_950, pulse_endt_950,
+                                    hr_ecg, hrv_ecg, ptt, ppg_hr_950, ppg_rr_int_950, pulse_st_950, pulse_midt_950, pulse_endt_950,
                                     pulse_height_950, pulse_width_950, ppg_hrv_950, ppg_hr_810, ppg_rr_int_810, pulse_st_810, pulse_midt_810, pulse_endt_810,
                                     pulse_height_810, pulse_width_810, ppg_hrv_810, ppg_hr_670, ppg_rr_int_670, pulse_st_670, pulse_midt_670, pulse_endt_670,
                                     pulse_height_670, pulse_width_670, ppg_hrv_670])
@@ -192,6 +194,7 @@ class DebugWindow(QMainWindow):
             self.csv_buf_hrv.append("")
 
         if p_topic != Topics.PPG_FEAT:
+            self.csv_ptt.append("")
             self.csv_ppg_hr_950.append("")
             self.csv_ppg_rr_int_950.append("")
             self.csv_pulse_st_950.append("")
@@ -252,7 +255,9 @@ class DebugWindow(QMainWindow):
 
             case Topics.PPG_FEAT:
                 wl = packet.get("wavelength", "?")
-                print(f"PPG feature received ({wl}): hr={packet.get(f'{wl}_ppg_hr')} rr_int={packet.get(f'{wl}_ppg_rr_int')} pulse_height={packet.get(f'{wl}_pulse_height')}")
+                ptt = packet.get("PTT")
+                print(f"PPG feature received ({wl}): hr={packet.get(f'{wl}_ppg_hr')} rr_int={packet.get(f'{wl}_ppg_rr_int')} pulse_height={packet.get(f'{wl}_pulse_height')} PTT={ptt} ms")
+                self.csv_ptt.append(ptt if ptt is not None else "")
                 if packet.get("wavelength") == "950nm":
                     self.csv_ppg_hr_950.append(packet.get("950nm_ppg_hr"))
                     self.csv_ppg_rr_int_950.append(packet.get("950nm_ppg_rr_int"))
