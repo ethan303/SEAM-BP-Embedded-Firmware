@@ -117,10 +117,7 @@ struct ppg_frame {
     uint32_t timestamp; // In numsamp
 };
 
-
-
 Adafruit_MAX17048 battery_monitor;
-
 
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
 
@@ -230,7 +227,6 @@ void setup(){
         }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        xTaskCreatePinnedToCore(task_ble_showcase, "BLEShowcase", 4096, NULL, 5, &bleShowcaseTask_h, 1); // Low priority (5) for showcase
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
         attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
     #else
@@ -470,54 +466,6 @@ void task_housekeeping(void* param){
     }
 }
 
-void task_ble_showcase(void* param){
-    struct ble_packet incoming_ble_packet;
-    uint8_t data_to_send[BLE_MFG_DATA_LEN] = {0, 0, 0};
-    uint8_t in_block[16] = {0};
-    uint8_t out_block[16] = {0};
-    uint8_t encrypted_ble_data[BLE_MFG_DATA_LEN] = {0, 0, 0};
-    const uint32_t BATTERY_UPDATE_MS = 5000;  // Update battery in BLE broadcast every 5s
-    uint32_t last_battery_update = 0;
-
-    advertising->start();
-    Serial.printf("BLE SHOWCASE: Advertising started, low-priority queue receive\n");
-
-    for(;;){
-        // Low priority: receive from queue when available (500ms timeout yields to other tasks)
-        if(xQueueReceive(bleQueue_h, &incoming_ble_packet, pdMS_TO_TICKS(500))){
-            if(incoming_ble_packet.packet_type == BLE_ECG){
-                int hr = (int)(incoming_ble_packet.hr);
-                data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
-                int hrv = (int)(incoming_ble_packet.hrv);
-                data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv);
-            } else {
-                int bl = (int)(incoming_ble_packet.battery_level);
-                data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
-            }
-            memcpy(in_block, data_to_send, 3);
-            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
-            memcpy(encrypted_ble_data, out_block, 3);
-            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
-            Serial.printf("BLE SHOWCASE: Broadcasting advertisement data\n");
-        }
-
-        // Periodically update battery from current_battery()
-        uint32_t now = millis();
-        if((now - last_battery_update) >= BATTERY_UPDATE_MS){
-            last_battery_update = now;
-            float bat = current_battery();
-            int bl = (int)bat;
-            data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
-            memcpy(in_block, data_to_send, 3);
-            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
-            memcpy(encrypted_ble_data, out_block, 3);
-            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(50));  // Yield to higher-priority tasks
-    }
-}
-
 void task_ecg_acquire(void* param){
     int32_t ecg_adc_val;
     for(;;){
@@ -659,18 +607,18 @@ void task_debug(void* param){
         while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
             // Assemble JSON and send
             // Current values in timeslot 0 for LPF output should be it
-            ppg_950.update((float)ppg_in_frame.wl_950_val);
-            ppg_810.update((float)ppg_in_frame.wl_810_val);
-            ppg_670.update((float)ppg_in_frame.wl_670_val);
+            // ppg_950.update((float)ppg_in_frame.wl_950_val);
+            // ppg_810.update((float)ppg_in_frame.wl_810_val);
+            // ppg_670.update((float)ppg_in_frame.wl_670_val);
 
-            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
-            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
-            String d_data;
-            serializeJson(ppg_debug_json, d_data);
-            //Serial.printf("Sending PPG Frame to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+            // ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+            // ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
+            // ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+            // ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
+            // String d_data;
+            // serializeJson(ppg_debug_json, d_data);
+            // //Serial.printf("Sending PPG Frame to MQTT\n");
+            // mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
             // if(ppg_features_ready && mqtt_client.connected()){
             //     ppg_features_ready = false;
             //     ppg_950.features_ready = false;
