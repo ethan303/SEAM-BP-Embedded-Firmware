@@ -36,7 +36,7 @@
 #define BLE_BIT             (1 << 5)
 
 #define BASELINE_UNSTABLE_THRESH_ECG 2500000
-#define BASELINE_UNSTABLE_THRESH_PPG 20000 // NEED TO CHANGE THIS
+#define BASELINE_UNSTABLE_THRESH_PPG 2000000 // NEED TO CHANGE THIS
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor

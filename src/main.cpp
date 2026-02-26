@@ -18,13 +18,16 @@ TaskHandle_t procTask_h;
 TaskHandle_t transmitTask_h;
 TaskHandle_t debugTask_h;
 TaskHandle_t ecgAcqTask_h;
+TaskHandle_t ppgAcqTask_h;
 TaskHandle_t managerTask_h;
 TaskHandle_t housekeepTask_h;
 TaskHandle_t bleTask_h;
+TaskHandle_t bleShowcaseTask_h;
 EventGroupHandle_t sysEvent_h;
 QueueHandle_t eventReq_h;
 QueueHandle_t ecgQueue_h;
 QueueHandle_t bleQueue_h;
+QueueHandle_t ppgFrameQueue_h;
 SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
@@ -66,7 +69,6 @@ bool meas1_ready = false;
 bool meas2_ready = false;
 bool meas3_ready = false;
 bool ppg_debug_ready = false;
-bool ppg_features_ready = false;
 PPG ppg_950("950nm");
 PPG ppg_810("810nm");
 PPG ppg_670("670nm");
@@ -88,13 +90,6 @@ void timeSync();
 
 void IRAM_ATTR ecgTimerAcq();
 
-// RTOS tasks
-void task_process(void*);
-void task_connections(void*);   // Maintains WiFi, MQTT and BLE connections
-void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
-void task_ppg_acq(void*);       // Dedicated PPG FIFO drain at 100 Hz
-void task_ecg_acq(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
-
 ECG myECG;
 
 uint32_t last_wake_time = 0;
@@ -114,10 +109,14 @@ struct event {
     uint32_t period_ms;
 };
 
-
+struct ppg_frame {
+    int32_t wl_950_val;
+    int32_t wl_810_val;
+    int32_t wl_670_val;
+    uint32_t timestamp; // In numsamp
+};
 
 Adafruit_MAX17048 battery_monitor;
-
 
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
 
@@ -140,6 +139,9 @@ void ppg_update();
 // Interrupt handlers
 void IRAM_ATTR ecgRdyISR();
 void IRAM_ATTR ecgWakeISR();
+void IRAM_ATTR ppgRdyISR();
+
+float current_battery();
 
 
 /*------- RTOS Tasks -------*/ 
@@ -152,9 +154,11 @@ void task_ble(void*);
 
 // -> High priority acquisition tasks
 void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
+void task_ppg_acquire(void*);
 
 // -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_ble_showcase(void*);  // Low-priority BLE advertising for showcase (battery + optional HR/HRV from queue)
 /*------- --------- -------*/ 
 
 
@@ -175,7 +179,6 @@ void setup(){
     #endif
     
     sensor_init(); // Initialize ECG, PPG, and Battery monitor hardware & I2C bus
-    
 	
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
@@ -190,8 +193,10 @@ void setup(){
     bleQueue_h = xQueueCreate(20, sizeof(ble_packet));
     eventReq_h = xQueueCreate(20, sizeof(event));
     ecgQueue_h = xQueueCreate(30, sizeof(int32_t));
+    ppgFrameQueue_h = xQueueCreate(20, sizeof(ppg_frame));
     i2c_lock = xSemaphoreCreateMutex();
     xTaskCreate(task_ecg_acquire, "ECGAcqTask", 4096, NULL, 19, &ecgAcqTask_h);
+    xTaskCreate(task_ppg_acquire, "PPGAcqTask", 4096, NULL, 18, &ppgAcqTask_h);
 
     // Encryption init
     mbedtls_aes_init(&aes);
@@ -201,24 +206,25 @@ void setup(){
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
-        // WiFi.begin(ssid, password);
-        // Serial.print("SETUP: Connecting to WiFi.");
-        // while (WiFi.status() != WL_CONNECTED) {
-        //     delay(500);
-        //     Serial.print(".");
-        // }
-        // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
-        // mqtt_client.connect("SEAM-BP-DebugClient");
-        // delay(2000);
-        // if(mqtt_client.connected()){
-        //     Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
-        // } else {
-        //     Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
-        // }
+        advertising->start();
+        WiFi.begin(ssid, password);
+        Serial.print("SETUP: Connecting to WiFi.");
+        while (WiFi.status() != WL_CONNECTED) {
+            delay(500);
+            Serial.print(".");
+        }
+        Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        mqtt_client.connect("SEAM-BP-DebugClient");
+        delay(2000);
+        if(mqtt_client.connected()){
+            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+        } else {
+            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+        }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
+        attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
         Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
@@ -300,7 +306,6 @@ void task_process(void* param){
         ecg_wakeup(); // Powers on ECG
         Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
-            //myPPG.update();
 
             while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
                 myECG.update(ecg_sample);
@@ -486,10 +491,75 @@ void IRAM_ATTR ecgWakeISR(){
     }
 }
 
+void task_ppg_acquire(void* param){
+    uint16_t num_samples;
+    uint32_t curr_time = 0;
+    struct ppg_frame curr_frame;
+    static bool skip_first; // MAX86174A produces start at first, so ignore that
+    bool ready_950 = false;
+    bool ready_810 = false;
+    bool ready_670 = false;
+    for(;;){
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here
+        xSemaphoreTake(i2c_lock, portMAX_DELAY);
+        num_samples = ppg_sensor->check(); // <- should be 3 here
+        xSemaphoreGive(i2c_lock);
+        // if num_samples != 3, then dropped, skip?
+        // Serial.printf("num samples: %d\n", num_samples);
+        // Serial.printf("PPG driver fifo size: %d\n", ppg_sensor->samples.size());
+        
+        while(!ppg_sensor->samples.empty()){
+            // Form PPG frame struct
+            raw_sample = ppg_sensor->samples.front();
+            ppg_sensor->samples.pop_front();
+            switch(raw_sample.tag){
+                case MAX86174_TAG_MEAS1_PPG2: 
+                    curr_frame.wl_950_val = raw_sample.val; 
+                    ready_950 = true;
+                break;
+                case MAX86174_TAG_MEAS2_PPG2: 
+                    curr_frame.wl_810_val = raw_sample.val;
+                    ready_810 = true;
+                break;
+                case MAX86174_TAG_MEAS3_PPG2: 
+                    curr_frame.wl_670_val = raw_sample.val;
+                    ready_670 = true;
+                break;
+            }
+
+            if(ready_950 && ready_810 && ready_670){
+                ready_950 = false;
+                ready_810 = false;
+                ready_670 = false;
+                nsamp_ppg++;
+                curr_frame.timestamp = nsamp_ppg;
+                xQueueSend(ppgFrameQueue_h, &curr_frame, 0);
+                //Serial.printf("nsamp_ppg: %d\n", nsamp_ppg);
+            }
+        }
+        
+
+        curr_time = millis();
+        //Serial.printf("Number of samples in MAX86174: %d\n", num_samples);
+        
+    }
+}
+
+void IRAM_ATTR ppgRdyISR(){
+    // Triggered by the INTB pin on the MAX86174A
+    // Wakes up high priority task when frame is complete
+    // May need to keep in mind that timing isn't perfect
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    vTaskNotifyGiveFromISR(ppgAcqTask_h, &xHigherPriorityTaskWoken);
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}
+
+
 void task_debug(void* param){
     // Task that is only awoken to assemble JSON and send over MQTT
     uint64_t start_time;
     int32_t ecg_sample;
+    struct ppg_frame ppg_in_frame;
     uint16_t k = 0;
     bool lop, lon;
     bool asleep;
@@ -530,59 +600,84 @@ void task_debug(void* param){
                     }
                 }
             }
-        }   
-        // PPG acquisition handled by task_ppg_acq at 100 Hz
-        // Wall-clock sample rate check every 5 seconds
-        {
-            uint32_t now_ms = millis();
-            uint32_t samp = ppg_950.getNumSamp();
-            if (last_ppg_rate_check_ms != 0 && (now_ms - last_ppg_rate_check_ms) >= 5000) {
-                uint32_t elapsed_ms = now_ms - last_ppg_rate_check_ms;
-                uint32_t samples_elapsed = samp - last_ppg_numSamp;
-                float rate_hz = (samples_elapsed > 0) ? (1000.0f * samples_elapsed / elapsed_ms) : 0.0f;
-                Serial.printf("PPG RATE CHECK: %u samples in %u ms = %.1f Hz (expected %d Hz)\n",
-                    samples_elapsed, elapsed_ms, rate_hz, PPG_SAMPLE_RATE_HZ);
-                last_ppg_rate_check_ms = now_ms;
-                last_ppg_numSamp = samp;
-            } else if (last_ppg_rate_check_ms == 0) {
-                last_ppg_rate_check_ms = now_ms;
-                last_ppg_numSamp = samp;
-            }
         }
-        ppg_update();
-        if(ppg_debug_ready && mqtt_client.connected()){
-            // Assemble JSON and send
-            // Current values in timeslot 0 for LPF output should be it
-            ppg_debug_ready = false; // Trigger false
+
+        // Handle PPG
+        while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
+           // Assemble JSON and send
+           // Current values in timeslot 0 for LPF output should be it
+            ppg_950.update((float)ppg_in_frame.wl_950_val);
+            ppg_810.update((float)ppg_in_frame.wl_810_val);
+            ppg_670.update((float)ppg_in_frame.wl_670_val);
+
             ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
             ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
             ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
             ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
             String d_data;
             serializeJson(ppg_debug_json, d_data);
-            //Serial.printf("Sending PPG to MQTT\n");
+            //Serial.printf("Sending PPG Frame to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
         }
-        if(ppg_features_ready && mqtt_client.connected()){
-            ppg_features_ready = false;
-            ppg_950.features_ready = false;
-            ppg_feature_json["ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
-            ppg_feature_json["pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
-            ppg_feature_json["pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
-            ppg_feature_json["pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
-            ppg_feature_json["pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
-            ppg_feature_json["pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
-            String ppg_features;
-            serializeJson(ppg_feature_json, ppg_features);
-            mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
+
+        // Handle PPG features - per wavelength when features are ready (heartbeat completed)
+        if (ppg_950.features_ready || ppg_810.features_ready || ppg_670.features_ready) {
+            if (mqtt_client.connected()) {
+                ppg_feature_json.clear();
+
+                if (ppg_950.features_ready) {
+                    ppg_950.features_ready = false;
+                    ppg_feature_json["wavelength"] = "950nm";
+                    ppg_feature_json["950nm_ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
+                    ppg_feature_json["950nm_ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["950nm_pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
+                    ppg_feature_json["950nm_pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
+                    ppg_feature_json["950nm_pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
+                    ppg_feature_json["950nm_pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
+                    ppg_feature_json["950nm_pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
+                }
+                if (ppg_810.features_ready) {
+                    ppg_810.features_ready = false;
+                    ppg_feature_json["wavelength"] = "810nm";
+                    ppg_feature_json["810nm_ppg_hr"] = ppg_810.currentFeatures.ppg_hr;
+                    ppg_feature_json["810nm_ppg_rr_int"] = (uint32_t)ppg_810.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["810nm_pulse_st"] = (uint32_t)ppg_810.currentFeatures.pulse_st;
+                    ppg_feature_json["810nm_pulse_midt"] = (uint32_t)ppg_810.currentFeatures.pulse_midt;
+                    ppg_feature_json["810nm_pulse_endt"] = (uint32_t)ppg_810.currentFeatures.pulse_endt;
+                    ppg_feature_json["810nm_pulse_height"] = (uint32_t)ppg_810.currentFeatures.pulse_height;
+                    ppg_feature_json["810nm_pulse_width"] = (uint32_t)ppg_810.currentFeatures.pulse_width;
+                }
+                if (ppg_670.features_ready) {
+                    ppg_670.features_ready = false;
+                    ppg_feature_json["wavelength"] = "670nm";
+                    ppg_feature_json["670nm_ppg_hr"] = ppg_670.currentFeatures.ppg_hr;
+                    ppg_feature_json["670nm_ppg_rr_int"] = (uint32_t)ppg_670.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["670nm_pulse_st"] = (uint32_t)ppg_670.currentFeatures.pulse_st;
+                    ppg_feature_json["670nm_pulse_midt"] = (uint32_t)ppg_670.currentFeatures.pulse_midt;
+                    ppg_feature_json["670nm_pulse_endt"] = (uint32_t)ppg_670.currentFeatures.pulse_endt;
+                    ppg_feature_json["670nm_pulse_height"] = (uint32_t)ppg_670.currentFeatures.pulse_height;
+                    ppg_feature_json["670nm_pulse_width"] = (uint32_t)ppg_670.currentFeatures.pulse_width;
+                }
+
+                String ppg_features;
+                serializeJson(ppg_feature_json, ppg_features);
+                mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
+            }
         }
+        
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
         vTaskDelay(pdMS_TO_TICKS(10));
     } 
 }
 
-void transmit_data(){
-    /* Checks */
+float current_battery(){
+    float batt = 0.0f;
+    xSemaphoreTake(i2c_lock, portMAX_DELAY);
+    if(battery_monitor.isDeviceReady()){
+        batt = (battery_monitor.cellPercent() > 100) ? 100.0f : battery_monitor.cellPercent();
+    }
+    xSemaphoreGive(i2c_lock);
+    return batt;
 }
 
 void sensor_init(){
@@ -620,7 +715,7 @@ void gpio_init(){
     // MAX86174A
     // I2C pins initialized in driver
     // Interrupt pin here
-
+    pinMode(A2, INPUT_PULLUP); // A2 (16) INTB pin, used for frame ready
     // ADS1219
     
     pinMode(PIN_RDY, INPUT_PULLUP); // (13) Ready pin (attached to interrupt for acquisition)

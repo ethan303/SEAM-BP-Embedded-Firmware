@@ -244,6 +244,9 @@ int32_t ECG::detect_rpeak() {
                 Serial.printf("[ECG DEBUG] MISSED PEAK at nsamp_ds=%lu | rr_missed=%lu | using candidate val=%d time=%lu\n",
                               nsamp_ds, rr_missed, rp_max_candidate, rp_max_candidate_time);
                 #endif
+                if(rp_max_candidate_time == 0 || rp_max_candidate == -9999){
+                    // We didn't have a valid peak candidate
+                }
                 for(int i = RP_LENGTH-1; i > 0; i--){
                     rp_buf[i].peak_val = rp_buf[i-1].peak_val;
                     rp_buf[i].peak_time = rp_buf[i-1].peak_time;

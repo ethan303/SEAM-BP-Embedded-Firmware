@@ -9,9 +9,24 @@ import csv
 from datetime import datetime
 from dataclasses import dataclass, field
 
-# Configuration
-WINDOW_SIZE = 1600     # Number of samples to keep on screen
-DOWN_SAMPLE = 1         # Set to 2 or 4 if plotting gets too heavy at high sample rates
+# Configuration: ECG @ 200 Hz, PPG @ 100 Hz, show 2x points for ECG (same time span)
+ECG_WINDOW_SIZE = 1000   # ECG samples on screen (~5 s at 200 Hz)
+PPG_WINDOW_SIZE = 500   # PPG samples on screen (~5 s at 100 Hz)
+DOWN_SAMPLE = 1
+
+# Min Y range (raw ADC): keep low so autoscale+padding is used (floor only when range < this)
+MIN_ECG_Y_RANGE = 50000
+MIN_PPG_Y_RANGE = 15000
+Y_PADDING = 0.0001   # fallback when plot doesn't pass its own padding
+# ECG: use only last N samples for Y range → instant focus on recent beats
+ECG_RANGE_TAIL_SAMPLES = 200   # ~1 s at 200 Hz
+# PPG: use only last N samples for Y range → instant focus when you touch
+PPG_RANGE_TAIL_SAMPLES = 80
+# ECG/PPG padding: only used when tail range >= MIN_*_Y_RANGE (else we force min range)
+ECG_PADDING_BELOW = 0.05
+ECG_PADDING_ABOVE = 0.05
+PPG_PADDING_BELOW = 0.0001
+PPG_PADDING_ABOVE = 0.0001
 
 # MQTT Topics
 class Topics:
@@ -22,10 +37,9 @@ class Topics:
 
 @dataclass
 class WavelengthData:
-    """Wavelength data: waveform buffers plus all PPG features for that wavelength."""
-    plot_buffer: np.ndarray = field(default_factory=lambda: np.zeros(WINDOW_SIZE))
-    csv_buf: list = field(default_factory=list) # waveform buffer
-    csv_ppg_hr: list = field(default_factory=list) # PPG features
+    plot_buffer: np.ndarray = field(default_factory=lambda: np.zeros(PPG_WINDOW_SIZE))
+    csv_buf: list = field(default_factory=list)
+    csv_ppg_hr: list = field(default_factory=list)
     csv_ppg_rr_int: list = field(default_factory=list)
     csv_pulse_st: list = field(default_factory=list)
     csv_pulse_midt: list = field(default_factory=list)
@@ -51,9 +65,9 @@ class DebugWindow(QMainWindow):
         self.status_label.setStyleSheet("font-size: 14px; color: #888; font-weight: bold;")
         self.layout.addWidget(self.status_label)
 
-        # 3. Initialize Data Buffers
+        # 3. Initialize Data Buffers (ECG 2x PPG point count for same time span)
         self.ptr = 0
-        self.buffer_ecg = np.zeros(WINDOW_SIZE)
+        self.buffer_ecg = np.zeros(ECG_WINDOW_SIZE)
         self.wl_950 = WavelengthData()
         self.wl_810 = WavelengthData()
         self.wl_670 = WavelengthData()
@@ -141,30 +155,48 @@ class DebugWindow(QMainWindow):
     def setup_plots(self):
         pg.setConfigOption('background', '#0d0d0d')
         pg.setConfigOption('foreground', '#d0d0d0')
-        pg.setConfigOptions(antialias=True) 
+        pg.setConfigOptions(antialias=True)
 
         self.graphics_layout = pg.GraphicsLayoutWidget()
         self.layout.addWidget(self.graphics_layout)
 
-        # Plot 1: ECG (Yellow)
+        # Plot 1: ECG (Yellow) – more points than PPG (2x)
         self.p_ecg = self.graphics_layout.addPlot(row=0, col=0, title="ECG Lead I")
         self.p_ecg.setLabel('left', 'ADC', units='raw')
-        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=1.5)) # Gold
+        self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=1.5))
         self.p_ecg.showGrid(x=True, y=True, alpha=0.2)
+        self.p_ecg.setMouseEnabled(x=True, y=False)
 
         self.p_950 = self.graphics_layout.addPlot(row=1, col=0, title="PPG WL1 (950nm)")
-        self.curve_950 = self.p_950.plot(pen=pg.mkPen("#066DCD", width=1.5)) # Blue
+        self.curve_950 = self.p_950.plot(pen=pg.mkPen("#066DCD", width=1.5))
+        self.p_950.setMouseEnabled(x=True, y=False)
 
         self.p_810 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL2 (810nm)")
-        self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=1.5)) #  Green
+        self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=1.5))
+        self.p_810.setMouseEnabled(x=True, y=False)
 
         self.p_670 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670nm)")
         self.curve_670 = self.p_670.plot(pen=pg.mkPen("#E2120B", width=1.5))
+        self.p_670.setMouseEnabled(x=True, y=False)
 
-        self.p_ecg.enableAutoRange(axis='y')
-        self.p_950.enableAutoRange(axis='y')
-        self.p_810.enableAutoRange(axis='y')
-        self.p_670.enableAutoRange(axis='y')
+    def _set_y_range_min(self, plot, buf, min_range, tail_samples=None, padding_below=None, padding_above=None):
+        """If data range >= min_range: autoscale with padding (PPG uses padding_below/above).
+        Else: use min_range floor so noise doesn't blow up. tail_samples=last N for PPG."""
+        view = buf[-tail_samples:] if tail_samples and len(buf) >= tail_samples else buf
+        if view.size == 0:
+            return
+        ymin, ymax = float(np.min(view)), float(np.max(view))
+        r = ymax - ymin
+        if r >= min_range:
+            # Use padding (PPG passes its own; ECG uses Y_PADDING for both)
+            pad_lo = r * (padding_below if padding_below is not None else Y_PADDING)
+            pad_hi = r * (padding_above if padding_above is not None else Y_PADDING)
+            plot.setYRange(ymin - pad_lo, ymax + pad_hi)
+        else:
+            # Floor: avoid zooming in on noise
+            center = (ymax + ymin) / 2
+            half = min_range / 2
+            plot.setYRange(center - half, center + half)
 
     @pyqtSlot(dict)
     def update_data_slot(self, packet):
@@ -199,8 +231,10 @@ class DebugWindow(QMainWindow):
                 self.buffer_ecg[-1] = packet.get('ECG', 0)
                 self.csv_buf_ecg.append(self.buffer_ecg[-1])
                 self.timestamp_ecg.append(packet.get('ECG timestamp (ms)', 0))
-                # Update plot
                 self.curve_ecg.setData(self.buffer_ecg)
+                self._set_y_range_min(self.p_ecg, self.buffer_ecg, MIN_ECG_Y_RANGE,
+                                      tail_samples=ECG_RANGE_TAIL_SAMPLES,
+                                      padding_below=ECG_PADDING_BELOW, padding_above=ECG_PADDING_ABOVE)
             
             case Topics.ECG_FEAT:
                 # This is an ECG feature packet, handle accordingly (display for view on UI)
@@ -243,6 +277,14 @@ class DebugWindow(QMainWindow):
         self.curve_950.setData(self.wl_950.plot_buffer)
         self.curve_810.setData(self.wl_810.plot_buffer)
         self.curve_670.setData(self.wl_670.plot_buffer)
+
+        # PPG: tail for instant focus when touching + tight padding for pulse height
+        self._set_y_range_min(self.p_950, self.wl_950.plot_buffer, MIN_PPG_Y_RANGE,
+                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
+        self._set_y_range_min(self.p_810, self.wl_810.plot_buffer, MIN_PPG_Y_RANGE,
+                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
+        self._set_y_range_min(self.p_670, self.wl_670.plot_buffer, MIN_PPG_Y_RANGE,
+                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
 
         if self.ptr % 100 == 0:
             self.status_label.setText(f"Streaming Active | Samples Processed: {self.ptr}")

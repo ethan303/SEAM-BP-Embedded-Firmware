@@ -2,6 +2,7 @@
 #include "../lib/definitions.h"
 #include <Arduino.h>
 #include <stdlib.h>
+#include <string.h>
 
 //
 int peakFlag = 0;
@@ -13,6 +14,7 @@ void PPG::update(float input) {
     lpFilter(input);
     numSamp++;
     timestamp = (uint64_t)numSamp * 1000ULL / (uint64_t)fs;
+    update_baseline();
     detectPeak();
 }
 
@@ -161,7 +163,7 @@ void PPG::detectPeak() {
             } else {
                 if (candidatePulseWidth >= 4) {
                     // Check if at least minimum number of samples have passed since last maxDiff or if first detected max diff
-                    if(skip_peak) { return; }
+                    if(skip_peak) { skip_peak = false; return; }
                     uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                         csvEvent = "PEAK_START";
@@ -209,7 +211,20 @@ void PPG::detectPeak() {
                         currentFeatures.pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
+                        features_ready = true;
                     }
+                        //     #if DEBUG == 1
+                        //   // Serial.printf("[DEBUG][%s] Pulse Start at sample %d, Time: %llu ms\n", label, startIndex, pulseStartTime);
+                        //   // Serial.printf("[DEBUG][%s] Pulse Mid   at sample %d, Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
+                        //     if (rr_timestamp > 0) {
+                        //        Serial.printf("[%s] RR (timestamp): %llu ms | RR (samples): %u samp = %llu ms | BPM(ts): %.2f | BPM(samp): %.2f\n",
+                        //            label, rr_timestamp, rr_samples, rr_from_samples,
+                        //            60000.0f / (float)rr_timestamp,
+                        //            60000.0f / (float)rr_from_samples);
+                        //     }
+                        //     #endif
+                        
+                   
                 }
                 procState = SEARCH_PEAK_PPG;
             }
@@ -227,6 +242,7 @@ void PPG::detectPeak() {
                 procState = prevProcState; // Go back to previous state
                 skip_peak = true;
             } else {
+                Serial.printf("UNSTABLE PPG!\n");
                 procState = UNSTABLE_PPG;
             }
         break;
@@ -258,7 +274,16 @@ void PPG::detectPeak() {
             //sendFeatures();
         }
 
-        features_ready = true; // Signal ready to send features
+        features_ready = true; // Signal ready to send features (heartbeat completed)
+
+        // Per-wavelength handling when features are ready
+        if (strcmp(label, "950nm") == 0) {
+            // 950nm features ready - add wavelength-specific logic here
+        } else if (strcmp(label, "810nm") == 0) {
+            // 810nm features ready - add wavelength-specific logic here
+        } else if (strcmp(label, "670nm") == 0) {
+            // 670nm features ready - add wavelength-specific logic here
+        }
         
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
@@ -277,12 +302,12 @@ void PPG::detectPeak() {
 
 #if PPG_CSV_LOG
     {
-      //  int wavelength = atoi(label);
-       // if (wavelength == 950) {
-       //     Serial.printf("%d,%u,%llu,%.4f,%d,%.4f\n",
-       //         wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv);
-       // }
-      //  peakFlag = 0;
+       int wavelength = atoi(label);
+       if (wavelength == 950) {
+           Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
+               wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
+       }
+       peakFlag = 0;
     }
 #endif
 }
