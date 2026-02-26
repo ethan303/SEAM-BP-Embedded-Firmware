@@ -69,7 +69,6 @@ bool meas1_ready = false;
 bool meas2_ready = false;
 bool meas3_ready = false;
 bool ppg_debug_ready = false;
-bool ppg_features_ready = false;
 PPG ppg_950("950nm");
 PPG ppg_810("810nm");
 PPG ppg_670("670nm");
@@ -143,6 +142,7 @@ float current_battery();
 void IRAM_ATTR ecgWakeISR();
 void IRAM_ATTR ppgRdyISR();
 
+float current_battery();
 
 
 /*------- RTOS Tasks -------*/ 
@@ -161,7 +161,6 @@ void task_ppg_acquire(void*);
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
 void task_ble_showcase(void*);  // Low-priority BLE advertising for showcase (battery + optional HR/HRV from queue)
 /*------- --------- -------*/ 
-
 
 
 void setup(){
@@ -411,6 +410,7 @@ void task_data_transmit(void* param){
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
             Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            //transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
         xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
@@ -610,6 +610,8 @@ void task_debug(void* param){
     uint16_t k = 0;
     bool lop, lon;
     bool asleep;
+    static uint32_t last_ppg_rate_check_ms = 0;
+    static uint32_t last_ppg_numSamp = 0;
     for(;;){
         start_time = millis();
         conn_maintain();
@@ -649,8 +651,8 @@ void task_debug(void* param){
 
         // Handle PPG
         while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
-            // Assemble JSON and send
-            // Current values in timeslot 0 for LPF output should be it
+           // Assemble JSON and send
+           // Current values in timeslot 0 for LPF output should be it
             ppg_950.update((float)ppg_in_frame.wl_950_val);
             ppg_810.update((float)ppg_in_frame.wl_810_val);
             ppg_670.update((float)ppg_in_frame.wl_670_val);
@@ -663,16 +665,47 @@ void task_debug(void* param){
             serializeJson(ppg_debug_json, d_data);
             //Serial.printf("Sending PPG Frame to MQTT\n");
             mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
-            if(ppg_features_ready && mqtt_client.connected()){
-                ppg_features_ready = false;
-                ppg_950.features_ready = false;
-                ppg_feature_json["ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
-                ppg_feature_json["ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
-                ppg_feature_json["pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
-                ppg_feature_json["pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
-                ppg_feature_json["pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
-                ppg_feature_json["pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
-                ppg_feature_json["pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
+        }
+
+        // Handle PPG features - per wavelength when features are ready (heartbeat completed)
+        if (ppg_950.features_ready || ppg_810.features_ready || ppg_670.features_ready) {
+            if (mqtt_client.connected()) {
+                ppg_feature_json.clear();
+
+                if (ppg_950.features_ready) {
+                    ppg_950.features_ready = false;
+                    ppg_feature_json["wavelength"] = "950nm";
+                    ppg_feature_json["950nm_ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
+                    ppg_feature_json["950nm_ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["950nm_pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
+                    ppg_feature_json["950nm_pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
+                    ppg_feature_json["950nm_pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
+                    ppg_feature_json["950nm_pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
+                    ppg_feature_json["950nm_pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
+                }
+                if (ppg_810.features_ready) {
+                    ppg_810.features_ready = false;
+                    ppg_feature_json["wavelength"] = "810nm";
+                    ppg_feature_json["810nm_ppg_hr"] = ppg_810.currentFeatures.ppg_hr;
+                    ppg_feature_json["810nm_ppg_rr_int"] = (uint32_t)ppg_810.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["810nm_pulse_st"] = (uint32_t)ppg_810.currentFeatures.pulse_st;
+                    ppg_feature_json["810nm_pulse_midt"] = (uint32_t)ppg_810.currentFeatures.pulse_midt;
+                    ppg_feature_json["810nm_pulse_endt"] = (uint32_t)ppg_810.currentFeatures.pulse_endt;
+                    ppg_feature_json["810nm_pulse_height"] = (uint32_t)ppg_810.currentFeatures.pulse_height;
+                    ppg_feature_json["810nm_pulse_width"] = (uint32_t)ppg_810.currentFeatures.pulse_width;
+                }
+                if (ppg_670.features_ready) {
+                    ppg_670.features_ready = false;
+                    ppg_feature_json["wavelength"] = "670nm";
+                    ppg_feature_json["670nm_ppg_hr"] = ppg_670.currentFeatures.ppg_hr;
+                    ppg_feature_json["670nm_ppg_rr_int"] = (uint32_t)ppg_670.currentFeatures.ppg_rr_int;
+                    ppg_feature_json["670nm_pulse_st"] = (uint32_t)ppg_670.currentFeatures.pulse_st;
+                    ppg_feature_json["670nm_pulse_midt"] = (uint32_t)ppg_670.currentFeatures.pulse_midt;
+                    ppg_feature_json["670nm_pulse_endt"] = (uint32_t)ppg_670.currentFeatures.pulse_endt;
+                    ppg_feature_json["670nm_pulse_height"] = (uint32_t)ppg_670.currentFeatures.pulse_height;
+                    ppg_feature_json["670nm_pulse_width"] = (uint32_t)ppg_670.currentFeatures.pulse_width;
+                }
+
                 String ppg_features;
                 serializeJson(ppg_feature_json, ppg_features);
                 mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
@@ -774,8 +807,8 @@ void ppg_update() {
         float input = (float)(raw_sample.val);
         switch(raw_sample.tag){
             case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            //case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
+            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
         }
         if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
             //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
@@ -784,9 +817,6 @@ void ppg_update() {
             meas2_ready = false;
             meas3_ready = false;
             nsamp_ppg++;
-        }
-        if(ppg_950.features_ready){
-            ppg_features_ready = true;
         }
     }
 }
