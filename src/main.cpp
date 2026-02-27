@@ -609,22 +609,22 @@ void task_debug(void* param){
         }
 
         // Handle PPG
-        while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
-           // Assemble JSON and send
-           // Current values in timeslot 0 for LPF output should be it
-            ppg_950.update((float)ppg_in_frame.wl_950_val);
-            ppg_810.update((float)ppg_in_frame.wl_810_val);
-            ppg_670.update((float)ppg_in_frame.wl_670_val);
+        // while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
+        //    // Assemble JSON and send
+        //    // Current values in timeslot 0 for LPF output should be it
+        //     ppg_950.update((float)ppg_in_frame.wl_950_val);
+        //     ppg_810.update((float)ppg_in_frame.wl_810_val);
+        //     ppg_670.update((float)ppg_in_frame.wl_670_val);
 
-            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
-            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
-            String d_data;
-            serializeJson(ppg_debug_json, d_data);
-            //Serial.printf("Sending PPG Frame to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
-        }
+        //     ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+        //     ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
+        //     ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+        //     ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
+        //     String d_data;
+        //     serializeJson(ppg_debug_json, d_data);
+        //     //Serial.printf("Sending PPG Frame to MQTT\n");
+        //     mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+        // }
 
         // Handle PPG features - per wavelength when features are ready (heartbeat completed)
         if (ppg_950.features_ready || ppg_810.features_ready || ppg_670.features_ready) {
@@ -634,7 +634,13 @@ void task_debug(void* param){
                 if (ppg_950.features_ready) {
                     // PTT = pulse_midt - curr_ecg_ptime (ms). Only when we have a recent ECG R-peak.
                     if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
-                        ppg_feature_json["PTT"] = (int64_t)(ppg_950.currentFeatures.pulse_midt - curr_ecg_ptime);
+                        int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                        int64_t pat = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime;
+                        if(ptt <= 450){ // Rail this to 450ms
+                            ppg_feature_json["PTT"] = ptt;
+                            // Just send PAT if we have a valid PTT, which means timing is right both both?
+                            ppg_feature_json["PAT"] = pat;
+                        }
                     }
                     ppg_950.features_ready = false;
                     ppg_feature_json["wavelength"] = "950nm";
@@ -758,31 +764,6 @@ void ppg_begin() {
 
 }
 
-void ppg_update() {
-    // check samples
-    xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
-    auto numNewSamples = ppg_sensor->check();
-    xSemaphoreGive(i2c_lock);
-    while (ppg_sensor->samples.empty() == false) {
-        // read samples
-        raw_sample = ppg_sensor->samples.front();
-        ppg_sensor->samples.pop_front(); 
-        float input = (float)(raw_sample.val);
-        switch(raw_sample.tag){
-            case MAX86174_TAG_MEAS1_PPG2: ppg_950.update(input); meas1_ready = true; break;  // 950nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS2_PPG2: ppg_810.update(input); meas2_ready = true; break;  // 810nm on PD2 (PD2 on chip)
-            case MAX86174_TAG_MEAS3_PPG2: ppg_670.update(input); meas3_ready = true; break;  // 670nm on PD2 (PD2 on chip)
-        }
-        if(meas1_ready && meas2_ready && meas3_ready){ // <- this only works if they are filled in order (they typically are)
-            //Serial.printf("ALL MEASUREMENT READY, SENDING TO DEBUG\n");
-            ppg_debug_ready = true;
-            meas1_ready = false;
-            meas2_ready = false;
-            meas3_ready = false;
-            nsamp_ppg++;
-        }
-    }
-}
 
 void conn_maintain(){
     uint8_t TICK = 100;

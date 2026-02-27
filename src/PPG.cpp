@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-//
 int peakFlag = 0;
 //int startFlag = 0;
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
@@ -13,7 +12,8 @@ extern SemaphoreHandle_t i2c_lock;
 void PPG::update(float input) {
     lpFilter(input);
     numSamp++;
-    timestamp = (uint64_t)millis();  // Use millis() so PTT matches ECG abs_peak_time (same time base)
+    // Like ECG: use millis() for wall-clock time (same base as ECG abs_peak_time for PTT).
+    timestamp = (uint64_t)millis();
     update_baseline();
     detectPeak();
 }
@@ -310,7 +310,7 @@ void PPG::detectPeak() {
 #if PPG_CSV_LOG
     {
        int wavelength = atoi(label);
-       if (wavelength == 810) {
+       if (wavelength == 670) {
            Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
                wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
        }
