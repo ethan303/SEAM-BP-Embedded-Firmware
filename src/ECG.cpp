@@ -373,10 +373,10 @@ int32_t ECG::detect_rpeak() {
                             } 
                         } else {
                             // Too early - reject for RR timing, but still track as candidate for missed-beat fallback
-                            if(rp_z[0] > rp_max_candidate && nsamp_ds > rp_buf[0].peak_time){
-                                rp_max_candidate = rp_z[0];
-                                rp_max_candidate_time = nsamp_ds;
-                            }
+                            // if(rp_z[0] > rp_max_candidate && nsamp_ds > rp_buf[0].peak_time){
+                            //     rp_max_candidate = rp_z[0];
+                            //     rp_max_candidate_time = nsamp_ds;
+                            // }
                             #if DEBUG == 1
                             Serial.printf("[ECG DEBUG] PEAK TOO EARLY | nsamp_ds=%lu < rr_low=%lu | z[1]=%d (above peakf=%d but outside window)\n",
                                           nsamp_ds, rr_low, rp_z[1], peakf);
