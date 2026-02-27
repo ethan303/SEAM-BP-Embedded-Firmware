@@ -50,7 +50,8 @@ PPG::PPG(const char* name) : label(name) {
     procState = INIT_PPG;
     if(strcmp(name, "670nm") == 0){
         // Need to adjust threshold for 670 (less)
-        PPG_DER_THRESHOLD = 75;
+        PPG_DER_THRESHOLD = 50;
+        Serial.printf("[670nm] - Changing PPG derivative threshold to 50");
     }
     
 }
@@ -308,12 +309,12 @@ void PPG::detectPeak() {
 
 #if PPG_CSV_LOG
     {
-    //    int wavelength = atoi(label);
-    //    if (wavelength == 950) {
-    //        Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
-    //            wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
-    //    }
-    //    peakFlag = 0;
+       int wavelength = atoi(label);
+       if (wavelength == 810) {
+           Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
+               wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
+       }
+       peakFlag = 0;
     }
 #endif
 }
