@@ -1,7 +1,7 @@
 import sys
 import numpy as np
 import pyqtgraph as pg
-from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel, QPushButton
+from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QLabel
 from PyQt5.QtCore import pyqtSlot, QThread, pyqtSignal
 import paho.mqtt.client as mqtt
 import json
@@ -9,24 +9,9 @@ import csv
 from datetime import datetime
 from dataclasses import dataclass, field
 
-# Configuration: ECG @ 200 Hz, PPG @ 100 Hz, show 2x points for ECG (same time span)
+# Configuration: ECG @ 200 Hz, PPG @ 100 Hz
 ECG_WINDOW_SIZE = 1000   # ECG samples on screen (~5 s at 200 Hz)
-PPG_WINDOW_SIZE = 500   # PPG samples on screen (~5 s at 100 Hz)
-DOWN_SAMPLE = 1
-
-# Min Y range (raw ADC): keep low so autoscale+padding is used (floor only when range < this)
-MIN_ECG_Y_RANGE = 50000
-MIN_PPG_Y_RANGE = 15000
-Y_PADDING = 0.0001   # fallback when plot doesn't pass its own padding
-# ECG: use only last N samples for Y range → instant focus on recent beats
-ECG_RANGE_TAIL_SAMPLES = 200   # ~1 s at 200 Hz
-# PPG: use only last N samples for Y range → instant focus when you touch
-PPG_RANGE_TAIL_SAMPLES = 80
-# ECG/PPG padding: only used when tail range >= MIN_*_Y_RANGE (else we force min range)
-ECG_PADDING_BELOW = 0.05
-ECG_PADDING_ABOVE = 0.05
-PPG_PADDING_BELOW = 0.0001
-PPG_PADDING_ABOVE = 0.0001
+PPG_WINDOW_SIZE = 400   # PPG samples on screen (~4 s at 100 Hz)
 
 # MQTT Topics
 class Topics:
@@ -55,17 +40,14 @@ class DebugWindow(QMainWindow):
         self.setWindowTitle("SEAM-BP Waveform Debugger (3x PPG + 1x ECG)")
         self.resize(1200, 800)
 
-        # 1. Main Layout
         self.central_widget = QWidget()
         self.setCentralWidget(self.central_widget)
         self.layout = QVBoxLayout(self.central_widget)
 
-        # 2. Status Bar (Top)
         self.status_label = QLabel("Waiting for MQTT stream...")
         self.status_label.setStyleSheet("font-size: 14px; color: #888; font-weight: bold;")
         self.layout.addWidget(self.status_label)
 
-        # 3. Initialize Data Buffers (ECG 2x PPG point count for same time span)
         self.ptr = 0
         self.buffer_ecg = np.zeros(ECG_WINDOW_SIZE)
         self.wl_950 = WavelengthData()
@@ -88,9 +70,36 @@ class DebugWindow(QMainWindow):
         self.csv_buf_hr = []
         self.csv_buf_hrv = []
 
-        # PPG features are now in WavelengthData (wl_950, wl_810, wl_670)
-
-        # 4. Setup Graphs
+        # PPG Feature Variables (three sets, one for each wavelength)
+        self.csv_ppg_hr_950 = []
+        self.csv_ppg_rr_int_950 = []
+        self.csv_pulse_st_950 = []
+        self.csv_pulse_midt_950 = []
+        self.csv_pulse_endt_950 = []
+        self.csv_pulse_height_950 = []
+        self.csv_pulse_width_950 = []
+        self.csv_ppg_hrv_950 = []
+        self.csv_ppg_hr_810 = []
+        self.csv_ppg_rr_int_810 = []
+        self.csv_pulse_st_810 = []
+        self.csv_pulse_midt_810 = []
+        self.csv_pulse_endt_810 = []
+        self.csv_pulse_height_810 = []
+        self.csv_pulse_width_810 = []
+        self.csv_ppg_hrv_810 = []
+        self.csv_ppg_hr_670 = []
+        self.csv_ppg_rr_int_670 = []
+        self.csv_pulse_st_670 = []
+        self.csv_pulse_midt_670 = []
+        self.csv_pulse_endt_670 = []
+        self.csv_pulse_height_670 = []
+        self.csv_pulse_width_670 = []
+        self.csv_ppg_hrv_670 = []
+        self.csv_ptt = []  # Pulse Transit Time (950nm-based)
+        self.csv_pat = []  # Pulse Arrival Time (950nm-based)
+        self.feat_num_950 = 0
+        self.feat_num_810 = 0
+        self.feat_num_670 = 0
         self.setup_plots()
 
     def closeEvent(self, event):
@@ -101,10 +110,10 @@ class DebugWindow(QMainWindow):
         with open(csv_filename, 'w', newline='') as csvfile:
             csv_writer = csv.writer(csvfile, delimiter=',')
             csv_writer.writerow(["ECG Timestamp (ms)", "ECG", "PPG Timestamp (ms)", "950nm", "810nm", "670nm",
-                                "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)",
-                                "950nm HR", "950nm RR Int", "950nm Pulse Start", "950nm Pulse Mid", "950nm Pulse End", "950nm Pulse Height", "950nm Pulse Width", "950nm HRV",
-                                "810nm HR", "810nm RR Int", "810nm Pulse Start", "810nm Pulse Mid", "810nm Pulse End", "810nm Pulse Height", "810nm Pulse Width", "810nm HRV",
-                                "670nm HR", "670nm RR Int", "670nm Pulse Start", "670nm Pulse Mid", "670nm Pulse End", "670nm Pulse Height", "670nm Pulse Width", "670nm HRV"])
+                                "RR Interval (ms)", "R Peak Amplitude", "Baseline Amplitude", "Heart Rate (BPM)", "HRV (ms)", "PTT (950nm)", "PAT (950nm)",
+                                "PPG HR 950nm", "PPG RR Int 950nm", "Pulse Start 950nm", "Pulse Mid 950nm", "Pulse End 950nm", "Pulse Height 950nm", "Pulse Width 950nm", "PPG HRV 950nm",
+                                "PPG HR 810nm", "PPG RR Int 810nm", "Pulse Start 810nm", "Pulse Mid 810nm", "Pulse End 810nm", "Pulse Height 810nm", "Pulse Width 810nm", "PPG HRV 810nm",
+                                "PPG HR 670nm", "PPG RR Int 670nm", "Pulse Start 670nm", "Pulse Mid 670nm", "Pulse End 670nm", "Pulse Height 670nm", "Pulse Width 670nm", "PPG HRV 670nm"])
             n_ecg = len(self.csv_buf_ecg)
             n_ppg = len(self.wl_950.csv_buf)
             n = max(n_ecg, n_ppg)
@@ -122,34 +131,38 @@ class DebugWindow(QMainWindow):
                 bl_amp_ecg = self.csv_buf_bl[i] if i < len(self.csv_buf_bl) else ""
                 hr_ecg = self.csv_buf_hr[i] if i < len(self.csv_buf_hr) else ""
                 hrv_ecg = self.csv_buf_hrv[i] if i < len(self.csv_buf_hrv) else ""
-                # Per-wavelength PPG features
-                w950 = (self.wl_950.csv_ppg_hr[i] if i < len(self.wl_950.csv_ppg_hr) else "",
-                        self.wl_950.csv_ppg_rr_int[i] if i < len(self.wl_950.csv_ppg_rr_int) else "",
-                        self.wl_950.csv_pulse_st[i] if i < len(self.wl_950.csv_pulse_st) else "",
-                        self.wl_950.csv_pulse_midt[i] if i < len(self.wl_950.csv_pulse_midt) else "",
-                        self.wl_950.csv_pulse_endt[i] if i < len(self.wl_950.csv_pulse_endt) else "",
-                        self.wl_950.csv_pulse_height[i] if i < len(self.wl_950.csv_pulse_height) else "",
-                        self.wl_950.csv_pulse_width[i] if i < len(self.wl_950.csv_pulse_width) else "",
-                        self.wl_950.csv_ppg_hrv[i] if i < len(self.wl_950.csv_ppg_hrv) else "")
-                w810 = (self.wl_810.csv_ppg_hr[i] if i < len(self.wl_810.csv_ppg_hr) else "",
-                        self.wl_810.csv_ppg_rr_int[i] if i < len(self.wl_810.csv_ppg_rr_int) else "",
-                        self.wl_810.csv_pulse_st[i] if i < len(self.wl_810.csv_pulse_st) else "",
-                        self.wl_810.csv_pulse_midt[i] if i < len(self.wl_810.csv_pulse_midt) else "",
-                        self.wl_810.csv_pulse_endt[i] if i < len(self.wl_810.csv_pulse_endt) else "",
-                        self.wl_810.csv_pulse_height[i] if i < len(self.wl_810.csv_pulse_height) else "",
-                        self.wl_810.csv_pulse_width[i] if i < len(self.wl_810.csv_pulse_width) else "",
-                        self.wl_810.csv_ppg_hrv[i] if i < len(self.wl_810.csv_ppg_hrv) else "")
-                w670 = (self.wl_670.csv_ppg_hr[i] if i < len(self.wl_670.csv_ppg_hr) else "",
-                        self.wl_670.csv_ppg_rr_int[i] if i < len(self.wl_670.csv_ppg_rr_int) else "",
-                        self.wl_670.csv_pulse_st[i] if i < len(self.wl_670.csv_pulse_st) else "",
-                        self.wl_670.csv_pulse_midt[i] if i < len(self.wl_670.csv_pulse_midt) else "",
-                        self.wl_670.csv_pulse_endt[i] if i < len(self.wl_670.csv_pulse_endt) else "",
-                        self.wl_670.csv_pulse_height[i] if i < len(self.wl_670.csv_pulse_height) else "",
-                        self.wl_670.csv_pulse_width[i] if i < len(self.wl_670.csv_pulse_width) else "",
-                        self.wl_670.csv_ppg_hrv[i] if i < len(self.wl_670.csv_ppg_hrv) else "")
+                ptt = self.csv_ptt[i] if i < len(self.csv_ptt) else ""
+                pat = self.csv_pat[i] if i < len(self.csv_pat) else ""
+                ppg_hr_950 = self.csv_ppg_hr_950[i] if i < len(self.csv_ppg_hr_950) else ""
+                ppg_rr_int_950 = self.csv_ppg_rr_int_950[i] if i < len(self.csv_ppg_rr_int_950) else ""
+                pulse_st_950 = self.csv_pulse_st_950[i] if i < len(self.csv_pulse_st_950) else ""
+                pulse_midt_950 = self.csv_pulse_midt_950[i] if i < len(self.csv_pulse_midt_950) else ""
+                pulse_endt_950 = self.csv_pulse_endt_950[i] if i < len(self.csv_pulse_endt_950) else ""
+                pulse_height_950 = self.csv_pulse_height_950[i] if i < len(self.csv_pulse_height_950) else ""
+                pulse_width_950 = self.csv_pulse_width_950[i] if i < len(self.csv_pulse_width_950) else ""
+                ppg_hrv_950 = self.csv_ppg_hrv_950[i] if i < len(self.csv_ppg_hrv_950) else ""
+                ppg_hr_810 = self.csv_ppg_hr_810[i] if i < len(self.csv_ppg_hr_810) else ""
+                ppg_rr_int_810 = self.csv_ppg_rr_int_810[i] if i < len(self.csv_ppg_rr_int_810) else ""
+                pulse_st_810 = self.csv_pulse_st_810[i] if i < len(self.csv_pulse_st_810) else ""
+                pulse_midt_810 = self.csv_pulse_midt_810[i] if i < len(self.csv_pulse_midt_810) else ""
+                pulse_endt_810 = self.csv_pulse_endt_810[i] if i < len(self.csv_pulse_endt_810) else ""
+                pulse_height_810 = self.csv_pulse_height_810[i] if i < len(self.csv_pulse_height_810) else ""
+                pulse_width_810 = self.csv_pulse_width_810[i] if i < len(self.csv_pulse_width_810) else ""
+                ppg_hrv_810 = self.csv_ppg_hrv_810[i] if i < len(self.csv_ppg_hrv_810) else ""
+                ppg_hr_670 = self.csv_ppg_hr_670[i] if i < len(self.csv_ppg_hr_670) else ""
+                ppg_rr_int_670 = self.csv_ppg_rr_int_670[i] if i < len(self.csv_ppg_rr_int_670) else ""
+                pulse_st_670 = self.csv_pulse_st_670[i] if i < len(self.csv_pulse_st_670) else ""
+                pulse_midt_670 = self.csv_pulse_midt_670[i] if i < len(self.csv_pulse_midt_670) else ""
+                pulse_endt_670 = self.csv_pulse_endt_670[i] if i < len(self.csv_pulse_endt_670) else ""
+                pulse_height_670 = self.csv_pulse_height_670[i] if i < len(self.csv_pulse_height_670) else ""
+                pulse_width_670 = self.csv_pulse_width_670[i] if i < len(self.csv_pulse_width_670) else ""
+                ppg_hrv_670 = self.csv_ppg_hrv_670[i] if i < len(self.csv_ppg_hrv_670) else ""
 
                 csv_writer.writerow([ts_ecg, ecg, ts_ppg, p950, p810, p670, rrint_ecg, rp_amp_ecg, bl_amp_ecg,
-                                    hr_ecg, hrv_ecg, *w950, *w810, *w670])
+                                    hr_ecg, hrv_ecg, ptt, pat, ppg_hr_950, ppg_rr_int_950, pulse_st_950, pulse_midt_950, pulse_endt_950,
+                                    pulse_height_950, pulse_width_950, ppg_hrv_950, ppg_hr_810, ppg_rr_int_810, pulse_st_810, pulse_midt_810, pulse_endt_810,
+                                    pulse_height_810, pulse_width_810, ppg_hrv_810, ppg_hr_670, ppg_rr_int_670, pulse_st_670, pulse_midt_670, pulse_endt_670,
+                                    pulse_height_670, pulse_width_670, ppg_hrv_670])
         print("Wrote data to file -> ", csv_filename)
 
     def setup_plots(self):
@@ -160,51 +173,25 @@ class DebugWindow(QMainWindow):
         self.graphics_layout = pg.GraphicsLayoutWidget()
         self.layout.addWidget(self.graphics_layout)
 
-        # Plot 1: ECG (Yellow) – more points than PPG (2x)
         self.p_ecg = self.graphics_layout.addPlot(row=0, col=0, title="ECG Lead I")
         self.p_ecg.setLabel('left', 'ADC', units='raw')
         self.curve_ecg = self.p_ecg.plot(pen=pg.mkPen('#FFD700', width=1.5))
         self.p_ecg.showGrid(x=True, y=True, alpha=0.2)
-        self.p_ecg.setMouseEnabled(x=True, y=False)
 
         self.p_950 = self.graphics_layout.addPlot(row=1, col=0, title="PPG WL1 (950nm)")
         self.curve_950 = self.p_950.plot(pen=pg.mkPen("#066DCD", width=1.5))
-        self.p_950.setMouseEnabled(x=True, y=False)
 
-        self.p_810 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL2 (810nm)")
+        self.p_810 = self.graphics_layout.addPlot(row=2, col=0, title="PPG WL2 (810nm)")
         self.curve_810 = self.p_810.plot(pen=pg.mkPen('#00FF7F', width=1.5))
-        self.p_810.setMouseEnabled(x=True, y=False)
 
-        self.p_670 = self.graphics_layout.addPlot(row=4, col=0, title="PPG WL3 (670nm)")
+        self.p_670 = self.graphics_layout.addPlot(row=3, col=0, title="PPG WL3 (670nm)")
         self.curve_670 = self.p_670.plot(pen=pg.mkPen("#E2120B", width=1.5))
-        self.p_670.setMouseEnabled(x=True, y=False)
-
-    def _set_y_range_min(self, plot, buf, min_range, tail_samples=None, padding_below=None, padding_above=None):
-        """If data range >= min_range: autoscale with padding (PPG uses padding_below/above).
-        Else: use min_range floor so noise doesn't blow up. tail_samples=last N for PPG."""
-        view = buf[-tail_samples:] if tail_samples and len(buf) >= tail_samples else buf
-        if view.size == 0:
-            return
-        ymin, ymax = float(np.min(view)), float(np.max(view))
-        r = ymax - ymin
-        if r >= min_range:
-            # Use padding (PPG passes its own; ECG uses Y_PADDING for both)
-            pad_lo = r * (padding_below if padding_below is not None else Y_PADDING)
-            pad_hi = r * (padding_above if padding_above is not None else Y_PADDING)
-            plot.setYRange(ymin - pad_lo, ymax + pad_hi)
-        else:
-            # Floor: avoid zooming in on noise
-            center = (ymax + ymin) / 2
-            half = min_range / 2
-            plot.setYRange(center - half, center + half)
 
     @pyqtSlot(dict)
     def update_data_slot(self, packet):
         self.ptr += 1
         p_topic = packet.get("topic")
         if p_topic != Topics.ECG_FEAT:
-            # set csv buffers to empty string for non-feature packets (ensures alignment in CSV)
-            # so that timestamps align
             self.csv_buf_rrint.append("")
             self.csv_buf_rpeak.append("")
             self.csv_buf_bl.append("")
@@ -212,50 +199,58 @@ class DebugWindow(QMainWindow):
             self.csv_buf_hrv.append("")
 
         if p_topic != Topics.PPG_FEAT:
-            for wl in (self.wl_950, self.wl_810, self.wl_670):
-                wl.csv_ppg_hr.append("")
-                wl.csv_ppg_rr_int.append("")
-                wl.csv_pulse_st.append("")
-                wl.csv_pulse_midt.append("")
-                wl.csv_pulse_endt.append("")
-                wl.csv_pulse_height.append("")
-                wl.csv_pulse_width.append("")
-                wl.csv_ppg_hrv.append("")
+            self.csv_ptt.append("")
+            self.csv_pat.append("")
+            self.csv_ppg_hr_950.append("")
+            self.csv_ppg_rr_int_950.append("")
+            self.csv_pulse_st_950.append("")
+            self.csv_pulse_midt_950.append("")
+            self.csv_pulse_endt_950.append("")
+            self.csv_pulse_height_950.append("")
+            self.csv_pulse_width_950.append("")
+            self.csv_ppg_hrv_950.append("")
+            self.csv_ppg_hr_810.append("")
+            self.csv_ppg_rr_int_810.append("")
+            self.csv_pulse_st_810.append("")
+            self.csv_pulse_midt_810.append("")
+            self.csv_pulse_endt_810.append("")
+            self.csv_pulse_height_810.append("")
+            self.csv_pulse_width_810.append("")
+            self.csv_ppg_hrv_810.append("")
+            self.csv_ppg_hr_670.append("")
+            self.csv_ppg_rr_int_670.append("")
+            self.csv_pulse_st_670.append("")
+            self.csv_pulse_midt_670.append("")
+            self.csv_pulse_endt_670.append("")
+            self.csv_pulse_height_670.append("")
+            self.csv_pulse_width_670.append("")
+            self.csv_ppg_hrv_670.append("")
 
         match p_topic:
-
             case Topics.ECG_WF:
-                # Roll ECG buffer
                 self.buffer_ecg[:-1] = self.buffer_ecg[1:]
-                # Insert new val
                 self.buffer_ecg[-1] = packet.get('ECG', 0)
                 self.csv_buf_ecg.append(self.buffer_ecg[-1])
                 self.timestamp_ecg.append(packet.get('ECG timestamp (ms)', 0))
                 self.curve_ecg.setData(self.buffer_ecg)
-                self._set_y_range_min(self.p_ecg, self.buffer_ecg, MIN_ECG_Y_RANGE,
-                                      tail_samples=ECG_RANGE_TAIL_SAMPLES,
-                                      padding_below=ECG_PADDING_BELOW, padding_above=ECG_PADDING_ABOVE)
-            
+
             case Topics.ECG_FEAT:
-                # This is an ECG feature packet, handle accordingly (display for view on UI)
-                self.rr_interval_ms = packet.get("rr_interval_ms", None) # set no default value
+                self.rr_interval_ms = packet.get("rr_interval_ms", None)
                 self.r_peak_amplitude = packet.get("r_peak_amplitude", None)
                 self.baseline_amplitude = packet.get("baseline_amplitude", None)
                 self.heart_rate = packet.get("heart_rate", None)
                 self.hrv_ms = packet.get("hrv_ms", None)
+                print(f"ECG feature received: RR={self.rr_interval_ms}ms HR={self.heart_rate}bpm HRV={self.hrv_ms}ms R_peak={self.r_peak_amplitude} baseline={self.baseline_amplitude}")
                 self.csv_buf_rrint.append(self.rr_interval_ms)
                 self.csv_buf_rpeak.append(self.r_peak_amplitude)
                 self.csv_buf_bl.append(self.baseline_amplitude)
                 self.csv_buf_hr.append(self.heart_rate)
                 self.csv_buf_hrv.append(self.hrv_ms)
-                print(f"Received feature packet: RR Interval (ms): {self.rr_interval_ms}, R Peak Amplitude: {self.r_peak_amplitude}, "
-                    + f"Baseline Amplitude: {self.baseline_amplitude}, Heart Rate: {self.heart_rate}, HRV (ms): {self.hrv_ms}")
-            
+
             case Topics.PPG_WF:
                 self.wl_950.plot_buffer[:-1] = self.wl_950.plot_buffer[1:]
                 self.wl_810.plot_buffer[:-1] = self.wl_810.plot_buffer[1:]
                 self.wl_670.plot_buffer[:-1] = self.wl_670.plot_buffer[1:]
-
                 self.wl_950.plot_buffer[-1] = packet.get('950nm', 0)
                 self.wl_810.plot_buffer[-1] = packet.get('810nm', 0)
                 self.wl_670.plot_buffer[-1] = packet.get('670nm', 0)
@@ -263,60 +258,76 @@ class DebugWindow(QMainWindow):
                 self.wl_810.csv_buf.append(self.wl_810.plot_buffer[-1])
                 self.wl_670.csv_buf.append(self.wl_670.plot_buffer[-1])
                 self.timestamp_ppg.append(packet.get('PPG timestamp (ms)', 0))
-            
+
             case Topics.PPG_FEAT:
-                # Support per-wavelength keys ("950nm_ppg_hr", etc.) or flat keys (-> 950nm, backward compat)
-                wl_map = {"950nm": self.wl_950, "810nm": self.wl_810, "670nm": self.wl_670}
-                flat_keys = ("ppg_hr", "ppg_rr_int", "pulse_st", "pulse_midt", "pulse_endt", "pulse_height", "pulse_width", "ppg_hrv")
-                wl_attrs = ("csv_ppg_hr", "csv_ppg_rr_int", "csv_pulse_st", "csv_pulse_midt", "csv_pulse_endt", "csv_pulse_height", "csv_pulse_width", "csv_ppg_hrv")
-                for nm, wl in wl_map.items():
-                    for flat_key, attr in zip(flat_keys, wl_attrs):
-                        val = packet.get(f"{nm}_{flat_key}") or (packet.get(flat_key) if nm == "950nm" else None)
-                        getattr(wl, attr).append(val)
+                wl = packet.get("wavelength", "?")
+                ptt = packet.get("PTT")
+                pat = packet.get("PAT")
+                self.csv_ptt.append(ptt if ptt is not None else "")
+                self.csv_pat.append(pat if pat is not None else "")
+                if packet.get("wavelength") == "950nm":
+                    self.feat_num_950 += 1
+                    print(f"PPG feature received #{self.feat_num_950}({wl}): hr={packet.get(f'{wl}_ppg_hr')} rr_int={packet.get(f'{wl}_ppg_rr_int')} pulse_height={packet.get(f'{wl}_pulse_height')} PTT={ptt} ms PAT={pat} ms")
+                    self.csv_ppg_hr_950.append(packet.get("950nm_ppg_hr"))
+                    self.csv_ppg_rr_int_950.append(packet.get("950nm_ppg_rr_int"))
+                    self.csv_pulse_st_950.append(packet.get("950nm_pulse_st"))
+                    self.csv_pulse_midt_950.append(packet.get("950nm_pulse_midt"))
+                    self.csv_pulse_endt_950.append(packet.get("950nm_pulse_endt"))
+                    self.csv_pulse_height_950.append(packet.get("950nm_pulse_height"))
+                    self.csv_pulse_width_950.append(packet.get("950nm_pulse_width"))
+                    self.csv_ppg_hrv_950.append(packet.get("950nm_ppg_hrv"))
+                elif packet.get("wavelength") == "810nm":
+                    self.feat_num_810 += 1
+                    print(f"PPG feature received #{self.feat_num_810}({wl}): hr={packet.get(f'{wl}_ppg_hr')} rr_int={packet.get(f'{wl}_ppg_rr_int')} pulse_height={packet.get(f'{wl}_pulse_height')}")
+                    self.csv_ppg_hr_810.append(packet.get("810nm_ppg_hr"))
+                    self.csv_ppg_rr_int_810.append(packet.get("810nm_ppg_rr_int"))
+                    self.csv_pulse_st_810.append(packet.get("810nm_pulse_st"))
+                    self.csv_pulse_midt_810.append(packet.get("810nm_pulse_midt"))
+                    self.csv_pulse_endt_810.append(packet.get("810nm_pulse_endt"))
+                    self.csv_pulse_height_810.append(packet.get("810nm_pulse_height"))
+                    self.csv_pulse_width_810.append(packet.get("810nm_pulse_width"))
+                    self.csv_ppg_hrv_810.append(packet.get("810nm_ppg_hrv"))
+                elif packet.get("wavelength") == "670nm":
+                    self.feat_num_670 += 1
+                    print(f"PPG feature received #{self.feat_num_670}({wl}): hr={packet.get(f'{wl}_ppg_hr')} rr_int={packet.get(f'{wl}_ppg_rr_int')} pulse_height={packet.get(f'{wl}_pulse_height')}")
+                    self.csv_ppg_hr_670.append(packet.get("670nm_ppg_hr"))
+                    self.csv_ppg_rr_int_670.append(packet.get("670nm_ppg_rr_int"))
+                    self.csv_pulse_st_670.append(packet.get("670nm_pulse_st"))
+                    self.csv_pulse_midt_670.append(packet.get("670nm_pulse_midt"))
+                    self.csv_pulse_endt_670.append(packet.get("670nm_pulse_endt"))
+                    self.csv_pulse_height_670.append(packet.get("670nm_pulse_height"))
+                    self.csv_pulse_width_670.append(packet.get("670nm_pulse_width"))
+                    self.csv_ppg_hrv_670.append(packet.get("670nm_ppg_hrv"))
 
         self.curve_950.setData(self.wl_950.plot_buffer)
         self.curve_810.setData(self.wl_810.plot_buffer)
         self.curve_670.setData(self.wl_670.plot_buffer)
-
-        # PPG: tail for instant focus when touching + tight padding for pulse height
-        self._set_y_range_min(self.p_950, self.wl_950.plot_buffer, MIN_PPG_Y_RANGE,
-                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
-        self._set_y_range_min(self.p_810, self.wl_810.plot_buffer, MIN_PPG_Y_RANGE,
-                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
-        self._set_y_range_min(self.p_670, self.wl_670.plot_buffer, MIN_PPG_Y_RANGE,
-                              tail_samples=PPG_RANGE_TAIL_SAMPLES, padding_below=PPG_PADDING_BELOW, padding_above=PPG_PADDING_ABOVE)
-
+     
         if self.ptr % 100 == 0:
             self.status_label.setText(f"Streaming Active | Samples Processed: {self.ptr}")
 
-class MqttThread(QThread): # QThread derived class
-    data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
+
+class MqttThread(QThread):
+    data_signal = pyqtSignal(dict)
+
     def __init__(self):
         super().__init__()
         self.broker = "10.86.24.213"
         self.port = 1883
-
-        # MQTT definitions
-        self.client = mqtt.Client() # Create mqtt client
+        self.client = mqtt.Client()
         self.client.on_connect = self.on_connect
         self.client.on_message = self.on_message
 
-    def run(self): # Thread entrance when start() is called
-        # Connect MQTT
+    def run(self):
         self.client.connect(self.broker, self.port, 60)
-        self.client.loop_forever() # starts MQTT keep alive loop
+        self.client.loop_forever()
 
     def on_connect(self, client, userdata, flags, rc):
-        # Once connected, call subscribe to topic for debugging
         print(f"Connected with result code {rc}")
         self.client.subscribe(Topics.PPG_WF)
         self.client.subscribe(Topics.ECG_WF)
         self.client.subscribe(Topics.PPG_FEAT)
         self.client.subscribe(Topics.ECG_FEAT)
-        print(f"Subscribed to topic: {Topics.PPG_WF}")
-        print(f"Subscribed to topic: {Topics.ECG_WF}")
-        print(f"Subscribed to topic: {Topics.PPG_FEAT}")
-        print(f"Subscribed to topic: {Topics.ECG_FEAT}")
 
     def on_message(self, client, userdata, message):
         payload = message.payload.decode('utf-8')
@@ -330,7 +341,6 @@ if __name__ == "__main__":
     window = DebugWindow()
     window.show()
     mqtt_thread = MqttThread()
-    mqtt_thread.data_signal.connect(window.update_data_slot) # Connect to UI's slot function
-    mqtt_thread.start() # Start thread
-
+    mqtt_thread.data_signal.connect(window.update_data_slot)
+    mqtt_thread.start()
     sys.exit(app.exec_())

@@ -244,6 +244,7 @@ int32_t ECG::detect_rpeak() {
                 Serial.printf("[ECG DEBUG] MISSED PEAK at nsamp_ds=%lu | rr_missed=%lu | using candidate val=%d time=%lu\n",
                               nsamp_ds, rr_missed, rp_max_candidate, rp_max_candidate_time);
                 #endif
+
                 for(int i = RP_LENGTH-1; i > 0; i--){
                     rp_buf[i].peak_val = rp_buf[i-1].peak_val;
                     rp_buf[i].peak_time = rp_buf[i-1].peak_time;
@@ -281,7 +282,6 @@ int32_t ECG::detect_rpeak() {
 
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-
             } else {
                 // Not missed, so check for peak candidate
                 if(OldSlopeRise && !NewSlopeRise){ // Detected falling edge, check if it's a peak candidate
@@ -372,7 +372,11 @@ int32_t ECG::detect_rpeak() {
                                 extract_features(RR_int, RP_RAW_PEAK_INDEX);
                             } 
                         } else {
-                            // Too early, reject mark in buffer with lower amplitude
+                            // Too early - reject for RR timing, but still track as candidate for missed-beat fallback
+                            // if(rp_z[0] > rp_max_candidate && nsamp_ds > rp_buf[0].peak_time){
+                            //     rp_max_candidate = rp_z[0];
+                            //     rp_max_candidate_time = nsamp_ds;
+                            // }
                             #if DEBUG == 1
                             Serial.printf("[ECG DEBUG] PEAK TOO EARLY | nsamp_ds=%lu < rr_low=%lu | z[1]=%d (above peakf=%d but outside window)\n",
                                           nsamp_ds, rr_low, rp_z[1], peakf);
@@ -459,6 +463,8 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     - Heart Rate (bpm) -> OVER BLE
     - Heart Rate Variability (ms) -> OVER BLE
     */
+    // If we go back, the time of the peak (system time) is (millis() - true_peak_index*(1/200)*1000)
+    ECG_Features.abs_peak_time = (millis() - true_peak_index*(1/200.0f)*1000);
     ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
     if(ECG_Features.rr_interval_ms == 0){
         ECG_Features.heart_rate = 0; // Clamp to 0 to avoid potential div by 0
