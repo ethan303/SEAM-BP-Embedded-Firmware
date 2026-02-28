@@ -66,7 +66,7 @@ PPG::PPG(const char* name) : label(name) {
     procState = INIT_PPG;
     if(strcmp(name, "670nm") == 0){
         // Need to adjust threshold for 670 (less)
-        PPG_DER_THRESHOLD = 50;
+        PPG_DER_THRESHOLD = -50;
         Serial.printf("[670nm] - Changing PPG derivative threshold to 50");
     }
     
@@ -187,7 +187,7 @@ void PPG::detectPeak() {
                     indMaxDiff = numSamp;
                 }
             } else {
-                if (candidatePulseWidth >= 4) {
+                if (candidatePulseWidth >= 3) {
                     // Check if at least minimum number of samples have passed since last maxDiff or if first detected max diff
                     if(skip_peak) { skip_peak = false; return; }
                     uint32_t timeSinceLastMaxDiff= indMaxDiff - lastindMaxDiff;
@@ -312,7 +312,12 @@ void PPG::detectPeak() {
         } else if (strcmp(label, "670nm") == 0) {
             // 670nm features ready - add wavelength-specific logic here
         }
-        
+
+        // Real-time feature print (one line per completed pulse)
+        Serial.printf("[PPG][%s] HR=%ld RR=%llu ms w=%llu h=%lld\n",
+                      label, (long)currentFeatures.ppg_hr, (unsigned long long)currentFeatures.ppg_rr_int,
+                      (unsigned long long)currentFeatures.pulse_width, (long long)currentFeatures.pulse_height);
+
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1
         
@@ -330,12 +335,12 @@ void PPG::detectPeak() {
 
 #if PPG_CSV_LOG
     {
-       int wavelength = atoi(label);
-       if (wavelength == 670) {
-           Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
-               wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
-       }
-       peakFlag = 0;
+    //    int wavelength = atoi(label);
+    //    if (wavelength == 670) {
+    //        Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
+    //            wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
+    //    }
+    //    peakFlag = 0;
     }
 #endif
 }

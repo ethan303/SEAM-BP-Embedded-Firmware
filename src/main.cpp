@@ -617,31 +617,32 @@ void task_debug(void* param){
             ppg_950.update((float)ppg_in_frame.wl_950_val);
             ppg_810.update((float)ppg_in_frame.wl_810_val);
             ppg_670.update((float)ppg_in_frame.wl_670_val);
-
-        //     ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-        //     ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
-        //     ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-        //     ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
-        //     String d_data;
-        //     serializeJson(ppg_debug_json, d_data);
-        //     //Serial.printf("Sending PPG Frame to MQTT\n");
-        //     mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
-        // }
+            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
+            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
+            String d_data;
+            serializeJson(ppg_debug_json, d_data);
+            //Serial.printf("Sending PPG Frame to MQTT\n");
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+        }
 
         // Handle PPG features - per wavelength when features are ready (heartbeat completed)
         if (ppg_950.features_ready || ppg_810.features_ready || ppg_670.features_ready) {
             if (mqtt_client.connected()) {
                 ppg_feature_json.clear();
 
-                if (ppg_950.features_ready) {
+                if (ppg_950.features_ready){
                     // PTT = pulse_midt - curr_ecg_ptime (ms). Only when we have a recent ECG R-peak.
                     if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
                         int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
                         int64_t pat = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime;
                         if(ptt <= 450){ // Rail this to 450ms
                             ppg_feature_json["PTT"] = ptt;
+                            Serial.printf("PTT: %llu\n", ptt);
                             // Just send PAT if we have a valid PTT, which means timing is right both both?
                             ppg_feature_json["PAT"] = pat;
+                            Serial.printf("PAT: %llu\n", pat);
                         }
                     }
                     ppg_950.features_ready = false;
@@ -654,7 +655,7 @@ void task_debug(void* param){
                     ppg_feature_json["950nm_pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
                     ppg_feature_json["950nm_pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
                 }
-                if (ppg_810.features_ready) {
+                if (ppg_810.features_ready){
                     ppg_810.features_ready = false;
                     ppg_feature_json["wavelength"] = "810nm";
                     ppg_feature_json["810nm_ppg_hr"] = ppg_810.currentFeatures.ppg_hr;
@@ -665,7 +666,7 @@ void task_debug(void* param){
                     ppg_feature_json["810nm_pulse_height"] = (uint32_t)ppg_810.currentFeatures.pulse_height;
                     ppg_feature_json["810nm_pulse_width"] = (uint32_t)ppg_810.currentFeatures.pulse_width;
                 }
-                if (ppg_670.features_ready) {
+                if (ppg_670.features_ready){
                     ppg_670.features_ready = false;
                     ppg_feature_json["wavelength"] = "670nm";
                     ppg_feature_json["670nm_ppg_hr"] = ppg_670.currentFeatures.ppg_hr;
