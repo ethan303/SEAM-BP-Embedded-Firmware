@@ -20,11 +20,11 @@
 #define ECG_LEN 20 // 20 samples max in fifo
 
 // WiFi Credentials:
-#define ssid "Casa de Willis"
-#define password ""
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
-#define broker_id "192.168.30.122"
+#define broker_id "10.86.24.213"
 #define broker_port 1883
 
 // Event group bits for event tasks

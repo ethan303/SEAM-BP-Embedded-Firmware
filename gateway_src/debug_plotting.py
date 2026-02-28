@@ -17,7 +17,7 @@ DOWN_SAMPLE = 1
 # Min Y range (raw ADC): keep low so autoscale+padding is used (floor only when range < this)
 MIN_ECG_Y_RANGE = 50000
 MIN_PPG_Y_RANGE = 15000
-Y_PADDING = 0.001   # fallback when plot doesn't pass its own padding
+Y_PADDING = 0.0001   # fallback when plot doesn't pass its own padding
 # ECG: use only last N samples for Y range → instant focus on recent beats
 ECG_RANGE_TAIL_SAMPLES = 200   # ~1 s at 200 Hz
 # PPG: use only last N samples for Y range → instant focus when you touch
@@ -25,8 +25,8 @@ PPG_RANGE_TAIL_SAMPLES = 80
 # ECG/PPG padding: only used when tail range >= MIN_*_Y_RANGE (else we force min range)
 ECG_PADDING_BELOW = 0.05
 ECG_PADDING_ABOVE = 0.05
-PPG_PADDING_BELOW = 0.001
-PPG_PADDING_ABOVE = 0.001
+PPG_PADDING_BELOW = 0.0001
+PPG_PADDING_ABOVE = 0.0001
 
 # MQTT Topics
 class Topics:
@@ -39,6 +39,14 @@ class Topics:
 class WavelengthData:
     plot_buffer: np.ndarray = field(default_factory=lambda: np.zeros(PPG_WINDOW_SIZE))
     csv_buf: list = field(default_factory=list)
+    csv_ppg_hr: list = field(default_factory=list)
+    csv_ppg_rr_int: list = field(default_factory=list)
+    csv_pulse_st: list = field(default_factory=list)
+    csv_pulse_midt: list = field(default_factory=list)
+    csv_pulse_endt: list = field(default_factory=list)
+    csv_pulse_height: list = field(default_factory=list)
+    csv_pulse_width: list = field(default_factory=list)
+    csv_ppg_hrv: list = field(default_factory=list)
 
 
 class DebugWindow(QMainWindow):
@@ -285,7 +293,7 @@ class MqttThread(QThread): # QThread derived class
     data_signal = pyqtSignal(dict) # Used for communication between threads (Declared at class level)
     def __init__(self):
         super().__init__()
-        self.broker = "192.168.30.122"
+        self.broker = "10.86.24.213"
         self.port = 1883
 
         # MQTT definitions

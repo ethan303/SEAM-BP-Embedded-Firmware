@@ -22,6 +22,7 @@ TaskHandle_t ppgAcqTask_h;
 TaskHandle_t managerTask_h;
 TaskHandle_t housekeepTask_h;
 TaskHandle_t bleTask_h;
+TaskHandle_t bleShowcaseTask_h;
 EventGroupHandle_t sysEvent_h;
 QueueHandle_t eventReq_h;
 QueueHandle_t ecgQueue_h;
@@ -144,6 +145,8 @@ void IRAM_ATTR ecgRdyISR();
 void IRAM_ATTR ecgWakeISR();
 void IRAM_ATTR ppgRdyISR();
 
+float current_battery();
+
 
 
 
@@ -161,6 +164,7 @@ void task_ppg_acquire(void*);
 
 // -> Debug task
 void task_debug(void*);         // Runs MQTT connection, acquisition and filtering of PPG & ECG signals for debug interface
+void task_ble_showcase(void*);  // Low-priority BLE advertising for showcase (battery + optional HR/HRV from queue)
 /*------- --------- -------*/ 
 
 
@@ -224,7 +228,7 @@ void setup(){
         // }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
+        xTaskCreatePinnedToCore(task_ble_showcase, "BLEShowcase", 4096, NULL, 5, &bleShowcaseTask_h, 1); // Low priority (5) for showcase
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
         attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
     #else
@@ -465,6 +469,54 @@ void task_housekeeping(void* param){
     }
 }
 
+void task_ble_showcase(void* param){
+    struct ble_packet incoming_ble_packet;
+    uint8_t data_to_send[BLE_MFG_DATA_LEN] = {0, 0, 0};
+    uint8_t in_block[16] = {0};
+    uint8_t out_block[16] = {0};
+    uint8_t encrypted_ble_data[BLE_MFG_DATA_LEN] = {0, 0, 0};
+    const uint32_t BATTERY_UPDATE_MS = 5000;  // Update battery in BLE broadcast every 5s
+    uint32_t last_battery_update = 0;
+
+    advertising->start();
+    Serial.printf("BLE SHOWCASE: Advertising started, low-priority queue receive\n");
+
+    for(;;){
+        // Low priority: receive from queue when available (500ms timeout yields to other tasks)
+        if(xQueueReceive(bleQueue_h, &incoming_ble_packet, pdMS_TO_TICKS(500))){
+            if(incoming_ble_packet.packet_type == BLE_ECG){
+                int hr = (int)(incoming_ble_packet.hr);
+                data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
+                int hrv = (int)(incoming_ble_packet.hrv);
+                data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv);
+            } else {
+                int bl = (int)(incoming_ble_packet.battery_level);
+                data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
+            }
+            memcpy(in_block, data_to_send, 3);
+            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
+            memcpy(encrypted_ble_data, out_block, 3);
+            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
+            Serial.printf("BLE SHOWCASE: Broadcasting advertisement data\n");
+        }
+
+        // Periodically update battery from current_battery()
+        uint32_t now = millis();
+        if((now - last_battery_update) >= BATTERY_UPDATE_MS){
+            last_battery_update = now;
+            float bat = current_battery();
+            int bl = (int)bat;
+            data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl);
+            memcpy(in_block, data_to_send, 3);
+            mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
+            memcpy(encrypted_ble_data, out_block, 3);
+            advertising->setManufacturerData(encrypted_ble_data, BLE_MFG_DATA_LEN);
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(50));  // Yield to higher-priority tasks
+    }
+}
+
 void task_ecg_acquire(void* param){
     int32_t ecg_adc_val;
     for(;;){
@@ -641,8 +693,14 @@ void task_debug(void* param){
     } 
 }
 
-void transmit_data(){
-    /* Checks */
+float current_battery(){
+    float batt = 0.0f;
+    xSemaphoreTake(i2c_lock, portMAX_DELAY);
+    if(battery_monitor.isDeviceReady()){
+        batt = (battery_monitor.cellPercent() > 100) ? 100.0f : battery_monitor.cellPercent();
+    }
+    xSemaphoreGive(i2c_lock);
+    return batt;
 }
 
 void sensor_init(){
