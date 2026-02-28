@@ -503,8 +503,12 @@ void task_ppg_acquire(void* param){
     bool ready_950 = false;
     bool ready_810 = false;
     bool ready_670 = false;
+    uint8_t reg_val;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here
+
+        // Determine interrupt source (in the future)
+
         xSemaphoreTake(i2c_lock, portMAX_DELAY);
         num_samples = ppg_sensor->check(); // <- should be 3 here
         xSemaphoreGive(i2c_lock);
@@ -516,6 +520,7 @@ void task_ppg_acquire(void* param){
             // Form PPG frame struct
             raw_sample = ppg_sensor->samples.front();
             ppg_sensor->samples.pop_front();
+            // Serial.printf("Current sample tag: %d\n", raw_sample.tag);
             switch(raw_sample.tag){
                 case MAX86174_TAG_MEAS1_PPG2: 
                     curr_frame.wl_950_val = raw_sample.val; 
@@ -525,7 +530,7 @@ void task_ppg_acquire(void* param){
                     curr_frame.wl_810_val = raw_sample.val;
                     ready_810 = true;
                 break;
-                case MAX86174_TAG_MEAS3_PPG2: 
+                case MAX86174_TAG_MEAS6_PPG2: 
                     curr_frame.wl_670_val = raw_sample.val;
                     ready_670 = true;
                 break;
@@ -551,7 +556,7 @@ void task_ppg_acquire(void* param){
 
 void IRAM_ATTR ppgRdyISR(){
     // Triggered by the INTB pin on the MAX86174A
-    // Wakes up high priority task when frame is complete
+    // Wakes up high priority task when frame is complete or if we get a threshold
     // May need to keep in mind that timing isn't perfect
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     vTaskNotifyGiveFromISR(ppgAcqTask_h, &xHigherPriorityTaskWoken);
@@ -837,37 +842,6 @@ void ecg_sleep(){
     xSemaphoreGive(i2c_lock);
 }
 
-// void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg){
-//   msg[0] = 0x55; // Header
-
-
-//   msg[1] = (uint8_t)(wl1 & 0xFF);
-//   msg[2] = (uint8_t)((wl1 >> 8) & 0xFF);
-//   msg[3] = (uint8_t)((wl1 >> 16) & 0xFF);
-//   msg[4] = (uint8_t)((wl1 >> 24) & 0xFF);
-
-//   msg[5] = (uint8_t)((wl2 & 0xFF));
-//   msg[6] = (uint8_t)((wl2 >> 8) & 0xFF);
-//   msg[7] = (uint8_t)((wl2 >> 16) & 0xFF);
-//   msg[8] = (uint8_t)((wl2 >> 24) & 0xFF);
-
-//   msg[9] = (uint8_t)((wl3 & 0xFF));
-//   msg[10] = (uint8_t)((wl3 >> 8) & 0xFF);
-//   msg[11] = (uint8_t)((wl3 >> 16) & 0xFF);
-//   msg[12] = (uint8_t)((wl3 >> 24) & 0xFF);
-
-//   msg[13] = (uint8_t)((ecg & 0xFF));
-//   msg[14] = (uint8_t)((ecg >> 8) & 0xFF);
-//   msg[15] = (uint8_t)((ecg >> 16) & 0xFF);
-//   msg[16] = (uint8_t)((ecg >> 24) & 0xFF);
-
-
-//   msg[SERIAL_LENGTH-1] = msg[1];
-//   for(int i=2; i<SERIAL_LENGTH-1; i++){
-//     msg[SERIAL_LENGTH-1] = (byte) (msg[SERIAL_LENGTH-1] + msg[i]);
-//   }
-//   Serial.write(msg, SERIAL_LENGTH);
-// }
 
 void loop() { /* NOTHING HERE, RTOS SCHEDULER HANDLES */}
 

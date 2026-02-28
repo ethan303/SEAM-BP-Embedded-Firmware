@@ -40,6 +40,11 @@ uint8_t MAX86174::readPartID()
     return readRegister8(_i2caddr, MAX86174_PARTID_REG);
 }
 
+uint8_t MAX86174::readReg(uint8_t reg){
+    // Wrapper function for public access
+    return readRegister8(_i2caddr, reg);
+}
+
 MAX86174::MAX86174(uint8_t i2cen, uint8_t afesel)
 {
     i2c_en_pin = i2cen;
@@ -102,22 +107,41 @@ void MAX86174::setup()
     writeRegister8(_i2caddr, MAX86174_MEAS2_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
     writeRegister8(_i2caddr, MAX86174_MEAS2_LEDA_CURRENT,  100);
 
-    // 670 nm -> on PD2 (PD2, so PPG2 with config): LED3_DRV, GET MEAS3_PPG2
-    writeRegister8(_i2caddr, MAX86174_MEAS3_SEL,  LED3_DRV); // AMB = 0, DRVa = 2
-    writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
-    writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
-    writeRegister8(_i2caddr, MAX86174_MEAS3_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
-    writeRegister8(_i2caddr, MAX86174_MEAS3_LEDA_CURRENT,  100); 
-    
+    // 670 nm -> on PD2 (PD2, so PPG2 with config): LED3_DRV, GET MEAS6_PPG2
+    writeRegister8(_i2caddr, MAX86174_MEAS6_SEL,  LED3_DRV); // AMB = 0, DRVa = 2
+    writeRegister8(_i2caddr, MAX86174_MEAS6_CONFIG_1, 0x80 + MAX86174_BM_MEAS_TINT + 2); // Both Photodiodes, max integration time, avg 4
+    writeRegister8(_i2caddr, MAX86174_MEAS6_CONFIG_2, (1 << 4) + (3 <<2)  +3); // Range (RGE)
+    writeRegister8(_i2caddr, MAX86174_MEAS6_CONFIG_3, MAX86174_BM_MEAS_PD_SETLNG + MAX86174_BM_MEAS_LED_SETLNG); // 80.1us PD settling, 24.0us LED settling time
+    writeRegister8(_i2caddr, MAX86174_MEAS6_LEDA_CURRENT,  100);
 
-    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS3_EN); // Enable MEAS1, MEAS2, MEAS3
+
+
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_2, MAX86174_BM_MEAS1_EN + MAX86174_BM_MEAS2_EN + MAX86174_BM_MEAS6_EN); // Enable MEAS1, MEAS2, MEAS6
    
 
     delay(10);
 
     // Configure interrupt pin INTB upon frame ready
-    writeRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_1, 0b01000000); // Enable frame ready interrupt
+    writeRegister8(_i2caddr, MAX86174_INTERRUPT_ENABLE_1, 0b01000000); // Enable frame ready interrupt (also enable HILO interrupt)
     writeRegister8(_i2caddr, MAX86174_PIN_FUNC_CONFIG, 0x06); // Falling edge of TRIG pin (default), INTB self clearing after 244us
+
+    /* Configuring proximity pin for power consumption and detection */
+    // 1.) Set PROX_AUTO[2](0x13) to 1 (MEAS6 is reserved for proximity function, dont need to enable)
+    // 2.) Set THRESHOLD1_LOWER[7:0](0x53) to threshold value
+    // 3.) To get Interrupt assertion for PROX -> normal mode, set THRESH2_HILO_EN[2](0x58) bit to 1
+    //     set THRESHOLD2_UPPER[7:0](0x54) should be programmed to equal to THRESHOLD1_LOWER, and THRESHOLD2_LOWER[7:0](0x55) to 0
+    // 4.) THRESH2_MEAS_SEL[6:4](0x50) should be programmed to select MEAS6.
+    // 5.) THRESH2_PPG_SEL[7](0x51) should be programmed the same as THRESH1_PPG_SEL[6](0x51).
+    // MIGHT NEED TO TWEAK TIME_HYST IF WE GET A LOT OF FALSE TRIGGERS
+    writeRegister8(_i2caddr, MAX86174_SYSTEM_CONFIG_3, MAX86174_BM_PROX_AUTO + MAX86174_BM_PROX_DATA_EN); // Set PROX_AUTO and PROX_DATA bit to 1
+    writeRegister8(_i2caddr, MAX86174_PPG_LO_THRESHOLD1, 0x18); // Try 50000 threshold
+    // Already enabled interrupt assertion in the frame ready configuration
+    writeRegister8(_i2caddr, MAX86174_PPG_HI_THRESHOLD2, 0x18); // Set equal to PPG LO THRESHOLD1
+    writeRegister8(_i2caddr, MAX86174_PPG_LO_THRESHOLD2, 0);
+    writeRegister8(_i2caddr, MAX86174_THRESHOLD_MEAS_SEL, 0x60); // Enable MEAS6
+    writeRegister8(_i2caddr, MAX86174_THRESHOLD_HYST, 0xC0);
+
+
 
 
     // Send SYSTEM_SYNC to start measurements

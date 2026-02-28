@@ -267,10 +267,10 @@ public:
     uint16_t check();
     std::deque<ppg_sample> samples;
     // ----------------------------------------------------------------------------------------
-    // Public helper methods for LED control (for testing)
+    // Public helper methods
     void setLEDCurrent(uint8_t measChannel, uint8_t ledCurrent);
     void configureLEDSelection(uint8_t measChannel, uint8_t drva, uint8_t drvb);
-    uint8_t readReg(uint8_t reg);
+    uint8_t readReg(uint8_t);
     void writeReg(uint8_t reg, uint8_t value);
     // ----------------------------------------------------------------------------------------
 
