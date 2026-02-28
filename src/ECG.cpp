@@ -205,7 +205,7 @@ int32_t ECG::detect_rpeak() {
                     npkf = rp_noise_estimate/rp_num_false_peaks;  // Use actual count (no cap here since not indexed)
                     spkf = temp/n_peaks;                    // Use capped count (only that many in rp_buf)
                     peakf = npkf + (spkf-npkf) * 0.5f;
-                    // Window from last LEARNING peak; if that window is already in the past, use current time so we don't hit rr_missed with no candidate
+                    if (avg_rr <= 0) avg_rr = (int)FS_L;
                     rr_low   = rp_buf[0].peak_time + (uint32_t)(0.7f * avg_rr);
                     rr_high  = rp_buf[0].peak_time + (uint32_t)(1.3f * avg_rr);
                     rr_missed = rp_buf[0].peak_time + (uint32_t)(1.6f * avg_rr);
@@ -243,51 +243,76 @@ int32_t ECG::detect_rpeak() {
                 NewSlopeRise = false;
             }
 
-            // Check if we missed the beat yet (impossible physiologically)
+            // Check if we missed the beat yet (past expected window without confirmed peak)
             if(nsamp_ds >= rr_missed){
                 #if DEBUG == 1
                 Serial.printf("[ECG DEBUG] MISSED PEAK at nsamp_ds=%lu | rr_missed=%lu | using candidate val=%d time=%lu\n",
                               nsamp_ds, rr_missed, rp_max_candidate, rp_max_candidate_time);
                 #endif
-                for(int i = RP_LENGTH-1; i > 0; i--){
-                    rp_buf[i].peak_val = rp_buf[i-1].peak_val;
-                    rp_buf[i].peak_time = rp_buf[i-1].peak_time;
-                    rr_ints[i] = rr_ints[i-1];
-                }
-                rp_buf[0].peak_val = rp_max_candidate;
-                rp_buf[0].peak_time = rp_max_candidate_time;
-                rr_ints[0] = rp_buf[0].peak_time - rp_buf[1].peak_time;
-                RR_int = rr_ints[0];
-                uint32_t missed_offset = nsamp_ds - rp_max_candidate_time;
-
-                int avg_rr = 0;
-                int avg_rr_val = 0;
-                for(int i = 1; i < RP_LENGTH; i++){
-                    avg_rr += rr_ints[i];
-                    avg_rr_val += rp_buf[i].peak_val;
-                }
-                avg_rr /= (RP_LENGTH - 1);
-                avg_rr_val /= (RP_LENGTH - 1);
-
-                rr_low   = rp_buf[0].peak_time + (uint64_t)(0.7 * avg_rr);
-                rr_high  = rp_buf[0].peak_time + (uint64_t)(1.3 * avg_rr);
-                rr_missed = rp_buf[0].peak_time + (uint64_t)(1.6 * avg_rr);
-                if (rr_high < nsamp_ds){ // Window in past: next expected peak in 0.7..1.3 RR from now (same shape as normal window)
-                    rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                // Check if we have a valid candidate
+                const bool no_valid_candidate = (rp_max_candidate == -99999 || rp_max_candidate_time == 0);
+                if (no_valid_candidate) {
+                    // This is extra protection here, we ideally shouldn't ever be in this state...
+                    int avg_rr = 0;
+                    for (int i = 0; i < RP_LENGTH; i++) avg_rr += rr_ints[i];
+                    avg_rr /= RP_LENGTH;
+                    if (avg_rr <= 0) avg_rr = (int)FS_L;
+                    if (avg_rr > (int)(1.5f * FS_L)) avg_rr = (int)(1.5f * FS_L);  // cap ~45 BPM
+                    rr_low  = nsamp_ds + (uint32_t)(0.7f * avg_rr);
                     rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                    rp_max_candidate = -99999;
+                    rp_max_candidate_time = 0;
+                    #if DEBUG == 1
+                    Serial.printf("[ECG DEBUG] No candidate: advance window only. rr_low=%lu rr_high=%lu rr_missed=%lu\n", rr_low, rr_high, rr_missed);
+                    #endif
+                } else {
+                    // We have a valid candidate, so update the buffer and calculate the RR interval
+                    for(int i = RP_LENGTH-1; i > 0; i--){
+                        rp_buf[i].peak_val = rp_buf[i-1].peak_val;
+                        rp_buf[i].peak_time = rp_buf[i-1].peak_time;
+                        rr_ints[i] = rr_ints[i-1];
+                    }
+                    rp_buf[0].peak_val = rp_max_candidate;
+                    rp_buf[0].peak_time = rp_max_candidate_time;
+                    rr_ints[0] = (int32_t)(rp_buf[0].peak_time - rp_buf[1].peak_time);
+                    RR_int = (uint16_t)rr_ints[0];
+                    uint32_t missed_offset = nsamp_ds - rp_max_candidate_time;
+
+                    int avg_rr = 0;
+                    int avg_rr_val = 0;
+                    for(int i = 1; i < RP_LENGTH; i++){
+                        avg_rr += rr_ints[i];
+                        avg_rr_val += rp_buf[i].peak_val;
+                    }
+                    avg_rr /= (RP_LENGTH - 1);
+                    avg_rr_val /= (RP_LENGTH - 1);
+                    if (avg_rr <= 0) avg_rr = (int)FS_L;
+                    if (avg_rr > (int)(1.5f * FS_L)) avg_rr = (int)(1.5f * FS_L);
+
+                    rr_low   = rp_buf[0].peak_time + (uint32_t)(0.7f * avg_rr);
+                    rr_high  = rp_buf[0].peak_time + (uint32_t)(1.3f * avg_rr);
+                    rr_missed = rp_buf[0].peak_time + (uint32_t)(1.6f * avg_rr);
+                    if (rr_high < nsamp_ds || rr_low >= rr_high || rr_high >= rr_missed) {
+                        rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                        rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                        rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                    }
+                    if (rr_low >= rr_high) { rr_high = rr_low + (uint32_t)(0.6f * avg_rr); rr_missed = rr_high + (uint32_t)(0.3f * avg_rr); }
+                    if (rr_high >= rr_missed) rr_missed = rr_high + (uint32_t)(0.3f * avg_rr);
+
+                    spkf = 0.125*avg_rr_val + 0.875*spkf;
+                    peakf = npkf + (spkf-npkf)*0.5f;
+                    #if DEBUG == 1
+                    Serial.printf("New RR Thresholds: \n");
+                    Serial.print("rr_low: "); Serial.println(rr_low);
+                    Serial.print("rr_high: "); Serial.println(rr_high);
+                    Serial.print("rr_missed: "); Serial.println(rr_missed);
+                    #endif
+                    extract_features(RR_int, RP_RAW_PEAK_INDEX + missed_offset);
+                    rp_max_candidate = -99999;
+                    rp_max_candidate_time = 0;
                 }
-                spkf = 0.125*avg_rr_val + 0.875*spkf;
-                peakf = npkf + (spkf-npkf)*0.5f;
-                #if DEBUG == 1
-                Serial.printf("New RR Thresholds: \n");
-                Serial.print("rr_low: "); Serial.println(rr_low);
-                Serial.print("rr_high: "); Serial.println(rr_high);
-                Serial.print("rr_missed: "); Serial.println(rr_missed);
-                #endif
-                extract_features(RR_int, RP_RAW_PEAK_INDEX + missed_offset);
-                rp_max_candidate = -99999;
-                rp_max_candidate_time = 0;
             } else {
                 // Not missed, so check for peak candidate
                 if(OldSlopeRise && !NewSlopeRise){ // Detected falling edge, check if it's a peak candidate
@@ -308,8 +333,9 @@ int32_t ECG::detect_rpeak() {
                             rp_det = (RP_RAW_PEAK_INDEX < RP_XFILT_LEN) ? rp_x[RP_RAW_PEAK_INDEX] : rp_x[0];
                             rp_value = rp_z[1];
                             RR_int = nsamp_ds - rp_buf[0].peak_time;
-                            // Reject if RR outside 45–200 BPM; still store as candidate so missed-peak path has something to use
-                            if (RR_int >= (uint32_t)((60000/200) * FS_L / 1000) || RR_int <= (uint32_t)((60000/45) * FS_L / 1000)) {
+                            // Reject if RR outside 45–200 BPM (samples: 60 = 200 BPM, 267 = 45 BPM); store as candidate for missed-peak path
+                            // Though, don't skip this if this is a first peak, we want to sync back up with the heartbeats
+                            if (RR_int <= (uint32_t)((60000/200) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
                                 return 0;
                             }
@@ -415,12 +441,8 @@ int32_t ECG::detect_rpeak() {
             if(good_diff_count == 5){
                 rpeak_state = prev_rpeak_state;
                 if(rpeak_state == SEARCH_PEAK){
-                    uint32_t avg_rr = 0;
-                    for(int i = 0; i < RP_LENGTH; i++){
-                        avg_rr += rr_ints[i];
-                    }
-                    avg_rr /= RP_LENGTH;
-                    if(avg_rr <= 0){ avg_rr = (uint32_t)FS_L; }
+                    // After let-go/touch, don't use rr_ints for first window (stale); use nominal 1 s so windows aren't corrupted
+                    uint32_t avg_rr = (uint32_t)FS_L;
                     rr_low    = nsamp_ds + (uint32_t)(0.7f * avg_rr);
                     rr_high   = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
@@ -428,7 +450,7 @@ int32_t ECG::detect_rpeak() {
                 }
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-                Serial.printf("Baseline stable! Returning to previous state\n");
+                Serial.printf("UNSTABLE -> SEARCH_PEAK: Baseline stable! Returning to previous state\n");
             } else {
                 rpeak_state = UNSTABLE;
             }
@@ -450,12 +472,10 @@ int32_t ECG::detect_rpeak() {
                 skip_first_peak = true;
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-                uint32_t avg_rr = 0;
-                for(int i = 0; i < RP_LENGTH; i++) avg_rr += rr_ints[i];
-                avg_rr /= RP_LENGTH;
-                if(avg_rr <= 0) avg_rr = (uint32_t)FS_L; // fallback if avg is 0
-                rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                // After touch, don't use rr_ints for first window (stale); use nominal 1 s so windows aren't corrupted
+                uint32_t avg_rr = (uint32_t)FS_L;
+                rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                 rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                 Serial.printf("WAKE -> SEARCH_PEAK (baseline stable, rr_low=%lu rr_high=%lu)\n", rr_low, rr_high);
             }
