@@ -269,9 +269,14 @@ int32_t ECG::detect_rpeak() {
                 avg_rr /= (RP_LENGTH - 1);
                 avg_rr_val /= (RP_LENGTH - 1);
 
-                rr_low = rp_buf[0].peak_time + (uint64_t)(0.7 * avg_rr);
-                rr_high = rp_buf[0].peak_time + (uint64_t)(1.3 * avg_rr);
+                rr_low   = rp_buf[0].peak_time + (uint64_t)(0.7 * avg_rr);
+                rr_high  = rp_buf[0].peak_time + (uint64_t)(1.3 * avg_rr);
                 rr_missed = rp_buf[0].peak_time + (uint64_t)(1.6 * avg_rr);
+                if (rr_high < nsamp_ds){ // Window in past: next expected peak in 0.7..1.3 RR from now (same shape as normal window)
+                    rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                    rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                    rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                }
                 spkf = 0.125*avg_rr_val + 0.875*spkf;
                 peakf = npkf + (spkf-npkf)*0.5f;
                 #if DEBUG == 1
@@ -304,7 +309,7 @@ int32_t ECG::detect_rpeak() {
                             rp_value = rp_z[1];
                             RR_int = nsamp_ds - rp_buf[0].peak_time;
                             // Reject if RR outside 45–200 BPM; still store as candidate so missed-peak path has something to use
-                            if (RR_int <= (uint32_t)((60000/200) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000)) {
+                            if (RR_int >= (uint32_t)((60000/200) * FS_L / 1000) || RR_int <= (uint32_t)((60000/45) * FS_L / 1000)) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
                                 return 0;
                             }
@@ -416,7 +421,7 @@ int32_t ECG::detect_rpeak() {
                     }
                     avg_rr /= RP_LENGTH;
                     if(avg_rr <= 0){ avg_rr = (uint32_t)FS_L; }
-                    rr_low    = nsamp_ds;
+                    rr_low    = nsamp_ds + (uint32_t)(0.7f * avg_rr);
                     rr_high   = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     skip_first_peak = true;
@@ -449,7 +454,7 @@ int32_t ECG::detect_rpeak() {
                 for(int i = 0; i < RP_LENGTH; i++) avg_rr += rr_ints[i];
                 avg_rr /= RP_LENGTH;
                 if(avg_rr <= 0) avg_rr = (uint32_t)FS_L; // fallback if avg is 0
-                rr_low = nsamp_ds;
+                rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
                 rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                 rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                 Serial.printf("WAKE -> SEARCH_PEAK (baseline stable, rr_low=%lu rr_high=%lu)\n", rr_low, rr_high);
