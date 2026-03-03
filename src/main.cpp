@@ -208,26 +208,26 @@ void setup(){
         // Runs a single debug task for handling everything
         advertising->start();
         WiFi.begin(ssid, password);
-        Serial.print("SETUP: Connecting to WiFi.");
+        // Serial.print("SETUP: Connecting to WiFi.");
         while (WiFi.status() != WL_CONNECTED) {
             delay(500);
-            Serial.print(".");
+            // Serial.print(".");
         }
-        Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
         mqtt_client.connect("SEAM-BP-DebugClient");
         delay(2000);
         if(mqtt_client.connected()){
-            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+            // Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
         } else {
-            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+            // Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
         }
-        Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
+        // Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
         attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
         attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
     #else
     // Use non-debug configuration once we've found the ideal PPG setup
-        Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
+        // Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
         sysEvent_h = xEventGroupCreate();
         xTaskCreatePinnedToCore(task_data_transmit, "DataTransmitTask", 4096, NULL, 15, &transmitTask_h, 1); // Pin to core 1
         xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
@@ -250,7 +250,7 @@ void task_manager(void* param){
     uint32_t TICKLESS_THRESHOLD_MS = 2000; // Threshold for when kernel puts device in light sleep?
     event requested_event;
     for(;;){
-        Serial.printf("TASK MANAGER: Event wake up, Handling scheduled events...\n");
+        // Serial.printf("TASK MANAGER: Event wake up, Handling scheduled events...\n");
         digitalWrite(LED_BUILTIN, HIGH);
         Manager.handle_scheduled_events(); // Spins up respective RTOS tasks to execute events
 
@@ -266,11 +266,11 @@ void task_manager(void* param){
         while(xQueueReceive(eventReq_h, &requested_event, 10)){ // Schedule any events that were requested by tasks after everything is done
             Manager.schedule_event(requested_event.type, requested_event.period_ms, requested_event.periodic);
         }
-        Serial.printf("TASK MANAGER: All tasks managed by task manager complete, checking time for next event...\n");
+        // Serial.printf("TASK MANAGER: All tasks managed by task manager complete, checking time for next event...\n");
         
         time_next_event = Manager.get_time_until_next_event();
         if(time_next_event >= TICKLESS_THRESHOLD_MS){ // We have enough time before the next event to go to sleep
-            Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
+            // Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
             digitalWrite(LED_BUILTIN, LOW);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
@@ -278,7 +278,7 @@ void task_manager(void* param){
             #endif
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else if(time_next_event <= TICKLESS_THRESHOLD_MS && time_next_event > 0){
-            Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
+            // Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
             digitalWrite(LED_BUILTIN, LOW);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
@@ -286,7 +286,7 @@ void task_manager(void* param){
             #endif
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else { 
-            Serial.printf("TASK MANAGER: Tasks overdue! Relooping task manager!\n");  
+            // Serial.printf("TASK MANAGER: Tasks overdue! Relooping task manager!\n");  
         } // Else, probably 0 or negative, which means we're behind and need to instantly loop and handle events
     }
 }
@@ -304,7 +304,7 @@ void task_process(void* param){
         xEventGroupSetBits(sysEvent_h, PROCESSING_BIT); // Let task_manager know we're running and to wait on us
         xTaskNotifyGive(bleTask_h);
         ecg_wakeup(); // Powers on ECG
-        Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
+        // Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
 
             while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
@@ -345,7 +345,7 @@ void task_ble(void* param){
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
-        Serial.printf("BLE TASK: Task awake, advertising and receiving data packets...\n");
+        // Serial.printf("BLE TASK: Task awake, advertising and receiving data packets...\n");
         advertising->start(); // Start advertising
         while(1){
             xEventBits = xEventGroupGetBits(sysEvent_h);
@@ -353,24 +353,24 @@ void task_ble(void* param){
             bool processing = ((xEventBits&PROCESSING_BIT) != 0) ? true : false;
             if(!housekeep && !processing && (uxQueueMessagesWaiting(bleQueue_h) == 0)){ // If neither task are running, then we don't need BLE anymore running
                 // Also check that we didn't miss anything in the off-chance
-                Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
+                // Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
                 break;
             }
             
             if(xQueueReceive(bleQueue_h, &incoming_ble_packet, 500)){
                 if(incoming_ble_packet.packet_type == BLE_ECG){ // HR and HRV (bytes 0, 1)
-                    Serial.printf("BLE TASK: Receiving ECG BLE packet...\n");
+                    // Serial.printf("BLE TASK: Receiving ECG BLE packet...\n");
                     int hr = (int)(incoming_ble_packet.hr);
                     data_to_send[0] = (uint8_t)((hr < 0) ? 0 : (hr > 255) ? 255 : hr);
                     int hrv = (int)(incoming_ble_packet.hrv);
                     data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv); // restrict to 0-255
                 } else { // BLE_HK: battery (byte 2)
-                    Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
+                    // Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
                     
                     int bl = (int)(incoming_ble_packet.battery_level);
                     data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
-                Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
+                // Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
                 memcpy(in_block, data_to_send, 3);
                 mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
                 memcpy(encrpyted_ble_data, out_block, 3);
@@ -382,7 +382,7 @@ void task_ble(void* param){
         }
         
         // Stop advertising, close connection when processing task is done
-        Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
+        // Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
         advertising->stop();
         xEventGroupClearBits(sysEvent_h, BLE_BIT);
     }
@@ -396,7 +396,7 @@ void task_data_transmit(void* param){
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-        Serial.printf("DATA TRANSMIT: Attempting data transmission...\n");
+        // Serial.printf("DATA TRANSMIT: Attempting data transmission...\n");
         // Can't stay connected to MQTT during light sleep, so try connection here
         mqtt_client.connect("SEAM-BP Device");
         vTaskDelay(pdMS_TO_TICKS(2000));
@@ -407,7 +407,7 @@ void task_data_transmit(void* param){
             req_event.period_ms = 5000;
             xQueueSend(eventReq_h, &req_event, 0);
         } else {
-            Serial.printf("DATA TRANSMIT: Transmitting data...\n");
+            // Serial.printf("DATA TRANSMIT: Transmitting data...\n");
             //transmit_data(); // Checks buffers
             mqtt_client.disconnect(); // Force disconnect
         }
@@ -431,10 +431,10 @@ void task_housekeeping(void* param){
         if(battery_monitor.isDeviceReady()){
             // If battery connected and ready, sample battery level
             battery_level = (battery_monitor.cellPercent() > 100) ? 100 : battery_monitor.cellPercent(); // rail at 100%
-            Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
+            // Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
             alert_battery = (battery_level < 20) ? true : false;
         } else {
-            Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
+            // Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
         }
         xSemaphoreGive(i2c_lock);
 
@@ -451,7 +451,7 @@ void task_housekeeping(void* param){
             wifi_retry_count++;
         }
         if(WiFi.status() == WL_CONNECTED){
-            Serial.printf("HOUSEKEEPING: WiFi connected\n");
+            // Serial.printf("HOUSEKEEPING: WiFi connected\n");
             time_sync(); // <- might need to restrict time on time_sync, might take too long in which case
                          // might wanna just reschedule for another time...
             WiFi.disconnect(true); // Disconnect WiFi
@@ -697,9 +697,9 @@ void sensor_init(){
 	myECG.begin();
     if(!battery_monitor.begin()){
         // Error, battery not connected
-        Serial.printf("SETUP: Battery not connected!\n");
+        // Serial.printf("SETUP: Battery not connected!\n");
     } else {
-        Serial.printf("SETUP: Battery monitor online!\n");
+        // Serial.printf("SETUP: Battery monitor online!\n");
     }
     Wire.setClock(I2C_SPEED_FAST); // Reset the speed if sensor drivers overrode them
 }
@@ -716,7 +716,7 @@ void ble_init(){
     advertising->setMinInterval(200);
     advertising->setMaxInterval(400);
     //advertising->start();
-    Serial.printf("SETUP: BLE initialized\n");
+    // Serial.printf("SETUP: BLE initialized\n");
 }
 
 
@@ -748,12 +748,12 @@ void ppg_begin() {
     // Create MAX86174 object
     ppg_sensor = new MAX86174(5,18);
     if(ppg_sensor->begin(Wire, I2C_SPEED_FAST) == false){
-        Serial.println("PPG sensor not found.");
+        // Serial.println("PPG sensor not found.");
         delay(500);
     }
     ppg_sensor->setup();
     #if DEBUG == 1
-    Serial.println("PPG module initialized.");
+    // Serial.println("PPG module initialized.");
     #endif
 
 }
@@ -802,21 +802,21 @@ void time_sync(){
 	// 10 retries to get local time from server
 	for(int i=0; i<10; i++){
 		if(getLocalTime(&time_info)){
-			Serial.print("SETUP: Synced!\n");
+			// Serial.print("SETUP: Synced!\n");
 			return;
 		} else {
 			vTaskDelay(pdMS_TO_TICKS(200));
-			Serial.print(".");
+			// Serial.print(".");
 		}
 	}
-	Serial.printf("HOUSEKEEPING: ERROR -> Failed to sync time\n");
+	// Serial.printf("HOUSEKEEPING: ERROR -> Failed to sync time\n");
 }
 
 void ecg_wakeup(){
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Attach interrupt again
     myECG.ads1219.startSync(); // Wake up ADS1219 and start conversions
-    Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
+    // Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
 }
 
@@ -824,7 +824,7 @@ void ecg_sleep(){
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     myECG.ads1219.powerDown();
     //detachInterrupt(digitalPinToInterrupt(PIN_RDY)); // Detach RDY interrupt
-    Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
+    // Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
 }
 

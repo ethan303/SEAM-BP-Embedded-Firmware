@@ -67,7 +67,7 @@ PPG::PPG(const char* name) : label(name) {
     if(strcmp(name, "670nm") == 0){
         // Need to adjust threshold for 670 (less)
         PPG_DER_THRESHOLD = -50;
-        Serial.printf("[670nm] - Changing PPG derivative threshold to 50");
+        // Serial.printf("[670nm] - Changing PPG derivative threshold to 50");
     }
     
 }
@@ -269,7 +269,7 @@ void PPG::detectPeak() {
                 procState = prevProcState; // Go back to previous state
                 skip_peak = true;
             } else {
-                Serial.printf("UNSTABLE PPG!\n");
+                // Serial.printf("UNSTABLE PPG!\n");
                 procState = UNSTABLE_PPG;
             }
         break;
@@ -314,9 +314,9 @@ void PPG::detectPeak() {
         }
 
         // Real-time feature print (one line per completed pulse)
-        Serial.printf("[PPG][%s] HR=%ld RR=%llu ms w=%llu h=%lld\n",
-                      label, (long)currentFeatures.ppg_hr, (unsigned long long)currentFeatures.ppg_rr_int,
-                      (unsigned long long)currentFeatures.pulse_width, (long long)currentFeatures.pulse_height);
+        // Serial.printf("[PPG][%s] HR=%ld RR=%llu ms w=%llu h=%lld\n",
+        //               label, (long)currentFeatures.ppg_hr, (unsigned long long)currentFeatures.ppg_rr_int,
+        //               (unsigned long long)currentFeatures.pulse_width, (long long)currentFeatures.pulse_height);
 
         // Debug print for completed pulse if debug mode is feature
         #if DEBUG == 1

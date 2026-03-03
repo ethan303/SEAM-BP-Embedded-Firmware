@@ -24,9 +24,9 @@ void ECG::begin() {
     #endif
     
     if(!status){
-        Serial.printf("Failed to start ADS1219\n");
+        // Serial.printf("Failed to start ADS1219\n");
     } else {
-        Serial.printf("Successfully started ADS1219\n");
+        // Serial.printf("Successfully started ADS1219\n");
     }
 }
 
@@ -154,8 +154,8 @@ int32_t ECG::detect_rpeak() {
                 rp_initial_threshold = (rp_max_sample - rp_avg_sample)/2 + rp_avg_sample; 
                 rpeak_state = LEARNING;
                 #if DEBUG == 1
-                Serial.printf("[ECG DEBUG] INIT -> LEARNING | maxSamp=%d | avgSamp=%lld | initThreshold=%d\n",
-                              rp_max_sample, rp_avg_sample, rp_initial_threshold);
+                // Serial.printf("[ECG DEBUG] INIT -> LEARNING | maxSamp=%d | avgSamp=%lld | initThreshold=%d\n",
+                //               rp_max_sample, rp_avg_sample, rp_initial_threshold);
                 #endif
             }
         break;
@@ -226,9 +226,9 @@ int32_t ECG::detect_rpeak() {
                 rpeak_state = SEARCH_PEAK;
                 skip_first_peak = true;
                 #if DEBUG == 1
-                Serial.printf("[ECG DEBUG] LEARNING -> SEARCH_PEAK | initPeaks=%lu | falsePeaks=%lu | spkf=%d | npkf=%d | peakf=%d\n",
-                              rp_num_init_peaks, rp_num_false_peaks, spkf, npkf, peakf);
-                Serial.printf("[ECG DEBUG]   rr_low=%lu | rr_high=%lu | rr_missed=%lu\n", rr_low, rr_high, rr_missed);
+                // Serial.printf("[ECG DEBUG] LEARNING -> SEARCH_PEAK | initPeaks=%lu | falsePeaks=%lu | spkf=%d | npkf=%d | peakf=%d\n",
+                //               rp_num_init_peaks, rp_num_false_peaks, spkf, npkf, peakf);
+                // Serial.printf("[ECG DEBUG]   rr_low=%lu | rr_high=%lu | rr_missed=%lu\n", rr_low, rr_high, rr_missed);
                 #endif
             }
         break;
@@ -246,8 +246,8 @@ int32_t ECG::detect_rpeak() {
             // Check if we missed the beat yet (past expected window without confirmed peak)
             if(nsamp_ds >= rr_missed){
                 #if DEBUG == 1
-                Serial.printf("[ECG DEBUG] MISSED PEAK at nsamp_ds=%lu | rr_missed=%lu | using candidate val=%d time=%lu\n",
-                              nsamp_ds, rr_missed, rp_max_candidate, rp_max_candidate_time);
+                // Serial.printf("[ECG DEBUG] MISSED PEAK at nsamp_ds=%lu | rr_missed=%lu | using candidate val=%d time=%lu\n",
+                //               nsamp_ds, rr_missed, rp_max_candidate, rp_max_candidate_time);
                 #endif
                 // Check if we have a valid candidate
                 const bool no_valid_candidate = (rp_max_candidate == -99999 || rp_max_candidate_time == 0);
@@ -264,7 +264,7 @@ int32_t ECG::detect_rpeak() {
                     rp_max_candidate = -99999;
                     rp_max_candidate_time = 0;
                     #if DEBUG == 1
-                    Serial.printf("[ECG DEBUG] No candidate: advance window only. rr_low=%lu rr_high=%lu rr_missed=%lu\n", rr_low, rr_high, rr_missed);
+                    // Serial.printf("[ECG DEBUG] No candidate: advance window only. rr_low=%lu rr_high=%lu rr_missed=%lu\n", rr_low, rr_high, rr_missed);
                     #endif
                 } else {
                     // We have a valid candidate, so update the buffer and calculate the RR interval
@@ -304,10 +304,10 @@ int32_t ECG::detect_rpeak() {
                     spkf = 0.125*avg_rr_val + 0.875*spkf;
                     peakf = npkf + (spkf-npkf)*0.5f;
                     #if DEBUG == 1
-                    Serial.printf("New RR Thresholds: \n");
-                    Serial.print("rr_low: "); Serial.println(rr_low);
-                    Serial.print("rr_high: "); Serial.println(rr_high);
-                    Serial.print("rr_missed: "); Serial.println(rr_missed);
+                    // Serial.printf("New RR Thresholds: \n");
+                    // Serial.print("rr_low: "); Serial.println(rr_low);
+                    // Serial.print("rr_high: "); Serial.println(rr_high);
+                    // Serial.print("rr_missed: "); Serial.println(rr_missed);
                     #endif
                     extract_features(RR_int, RP_RAW_PEAK_INDEX + missed_offset);
                     rp_max_candidate = -99999;
@@ -333,12 +333,12 @@ int32_t ECG::detect_rpeak() {
                             rp_det = (RP_RAW_PEAK_INDEX < RP_XFILT_LEN) ? rp_x[RP_RAW_PEAK_INDEX] : rp_x[0];
                             rp_value = rp_z[1];
                             RR_int = nsamp_ds - rp_buf[0].peak_time;
-                            Serial.printf("Raw RR INT: %d\n", RR_int);
+                            // Serial.printf("Raw RR INT: %d\n", RR_int);
                             // Reject if RR outside 45–200 BPM (samples: 60 = 200 BPM, 267 = 45 BPM); store as candidate for missed-peak path
                             // Though, don't skip this if this is a first peak, we want to sync back up with the heartbeats
                             if (RR_int <= (uint32_t)((60000/200) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
-                                Serial.printf("Rejecting out of range peak\n");
+                                // Serial.printf("Rejecting out of range peak\n");
                                 rpeak_state = UNSTABLE; // Also unstable when we see a bad BPM or RR interval
                                 bad_rr = true;
                                 return 0;
@@ -364,9 +364,9 @@ int32_t ECG::detect_rpeak() {
                                 RR_int = 0;
 
                                 #if DEBUG == 1
-                                Serial.printf("[ECG DEBUG] RE-LOCK PEAK at nsamp_ds=%lu | anchoring only (skipped RR=%d)\n",
-                                              nsamp_ds, (int)(nsamp_ds - rp_buf[0].peak_time));
-                                Serial.printf("[ECG DEBUG]   re-lock window: rr_low=%lu | rr_high=%lu | rr_missed=%lu\n", rr_low, rr_high, rr_missed);
+                                // Serial.printf("[ECG DEBUG] RE-LOCK PEAK at nsamp_ds=%lu | anchoring only (skipped RR=%d)\n",
+                                //               nsamp_ds, (int)(nsamp_ds - rp_buf[0].peak_time));
+                                // Serial.printf("[ECG DEBUG]   re-lock window: rr_low=%lu | rr_high=%lu | rr_missed=%lu\n", rr_low, rr_high, rr_missed);
                                 #endif
                             } else {
                                 // Normal peak detection
@@ -388,10 +388,10 @@ int32_t ECG::detect_rpeak() {
                                 peakf = npkf + (spkf-npkf)*0.5f;
 
                                 #if DEBUG == 1
-                                    Serial.printf("New RR Thresholds: \n");
-                                    Serial.print("rr_low: "); Serial.println(rr_low);
-                                    Serial.print("rr_high: "); Serial.println(rr_high);
-                                    Serial.print("rr_missed: "); Serial.println(rr_missed);
+                                    // Serial.printf("New RR Thresholds: \n");
+                                    // Serial.print("rr_low: "); Serial.println(rr_low);
+                                    // Serial.print("rr_high: "); Serial.println(rr_high);
+                                    // Serial.print("rr_missed: "); Serial.println(rr_missed);
                                 #endif
                                     for(int i = RP_LENGTH-1; i > 0; i--){ // Update detected peaks
                                     rp_buf[i].peak_val = rp_buf[i-1].peak_val;
@@ -418,8 +418,8 @@ int32_t ECG::detect_rpeak() {
                                 rp_max_candidate_time = nsamp_ds;
                             }
                             #if DEBUG == 1
-                            Serial.printf("[ECG DEBUG] PEAK TOO EARLY | nsamp_ds=%lu < rr_low=%lu | z[1]=%d (above peakf=%d but outside window)\n",
-                                          nsamp_ds, rr_low, rp_z[1], peakf);
+                            // Serial.printf("[ECG DEBUG] PEAK TOO EARLY | nsamp_ds=%lu < rr_low=%lu | z[1]=%d (above peakf=%d but outside window)\n",
+                            //               nsamp_ds, rr_low, rp_z[1], peakf);
                             #endif
                         }
                     }
@@ -461,7 +461,7 @@ int32_t ECG::detect_rpeak() {
                 }
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-                Serial.printf("UNSTABLE -> SEARCH_PEAK: Baseline stable! Returning to previous state\n");
+                // Serial.printf("UNSTABLE -> SEARCH_PEAK: Baseline stable! Returning to previous state\n");
             } else {
                 rpeak_state = UNSTABLE;
             }
@@ -488,7 +488,7 @@ int32_t ECG::detect_rpeak() {
                 rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
                 rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                 rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
-                Serial.printf("WAKE -> SEARCH_PEAK (baseline stable, rr_low=%lu rr_high=%lu)\n", rr_low, rr_high);
+                // Serial.printf("WAKE -> SEARCH_PEAK (baseline stable, rr_low=%lu rr_high=%lu)\n", rr_low, rr_high);
             }
         break;
     }
@@ -522,12 +522,12 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     ECG_Features.r_peak_amplitude = rp_x[true_peak_index] - ECG_Features.baseline_amplitude;
     update_hrv(ECG_Features.rr_interval_ms); // Input is rr_int in ms
 
-    Serial.printf("ECG Peak\n");
+    // Serial.printf("ECG Peak\n");
     // Serial.printf("RR Interval (ms): %d\n", ECG_Features.rr_interval_ms);
     // Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
     // Serial.printf("Baseline Amplitude: %d\n", ECG_Features.baseline_amplitude);
-    Serial.printf("Heart Rate (bpm): %d\n", ECG_Features.heart_rate);
-    Serial.printf("Heart Rate Variability (ms): %.1f\n", ECG_Features.hrv_ms);
+    // Serial.printf("Heart Rate (bpm): %d\n", ECG_Features.heart_rate);
+    // Serial.printf("Heart Rate Variability (ms): %.1f\n", ECG_Features.hrv_ms);
     ecg_features_ready = true;
 
     // ALL FEATURES EXTRACTED
