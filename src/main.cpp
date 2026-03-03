@@ -32,8 +32,6 @@ SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
 JsonDocument ecg_debug_json;
-JsonDocument ecg_feature_json;
-JsonDocument ppg_feature_json;
 
 esp_pm_config_esp32s3_t pm_config = {
     .max_freq_mhz = 80,
@@ -598,18 +596,17 @@ void task_debug(void* param){
                     serializeJson(ecg_debug_json, ecg_data);
                     mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
                     if(myECG.ecg_features_ready){
-                        Serial.printf("Assembling feature json and sending over MQTT...\n");
                         myECG.ecg_features_ready = false;
-                        String ecg_features;
-                        ecg_feature_json["rr_interval_ms"] = myECG.ECG_Features.rr_interval_ms;
-                        ecg_feature_json["r_peak_amplitude"] = myECG.ECG_Features.r_peak_amplitude;
-                        ecg_feature_json["baseline_amplitude"] = myECG.ECG_Features.baseline_amplitude;
-                        ecg_feature_json["heart_rate"] = myECG.ECG_Features.heart_rate;
-                        ecg_feature_json["hrv_ms"] = myECG.ECG_Features.hrv_ms;
                         curr_ecg_ptime = myECG.ECG_Features.abs_peak_time;
                         have_ecg_ptime = true;
-                        serializeJson(ecg_feature_json, ecg_features);
-                        mqtt_client.publish("seambp/uah/ecg_features", ecg_features.c_str());
+                        // CSV for ML: ECG,abs_peak_time,rr_interval_ms,heart_rate,hrv_ms,r_peak_amplitude,baseline_amplitude
+                        Serial.printf("ECG,%llu,%u,%d,%.1f,%u,%lld\n",
+                            myECG.ECG_Features.abs_peak_time,
+                            myECG.ECG_Features.rr_interval_ms,
+                            myECG.ECG_Features.heart_rate,
+                            myECG.ECG_Features.hrv_ms,
+                            myECG.ECG_Features.r_peak_amplitude,
+                            (long long)myECG.ECG_Features.baseline_amplitude);
                     }
                 }
             }
@@ -633,60 +630,49 @@ void task_debug(void* param){
         }
 
         // Handle PPG features - per wavelength when features are ready (heartbeat completed)
-        if (ppg_950.features_ready || ppg_810.features_ready || ppg_670.features_ready) {
-            if (mqtt_client.connected()) {
-                ppg_feature_json.clear();
-
-                if (ppg_950.features_ready){
-                    // PTT = pulse_midt - curr_ecg_ptime (ms). Only when we have a recent ECG R-peak.
-                    if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
-                        int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
-                        int64_t pat = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime;
-                        if(ptt <= 450){ // Rail this to 450ms
-                            ppg_feature_json["PTT"] = ptt;
-                            Serial.printf("PTT: %llu\n", ptt);
-                            // Just send PAT if we have a valid PTT, which means timing is right both both?
-                            ppg_feature_json["PAT"] = pat;
-                            Serial.printf("PAT: %llu\n", pat);
-                        }
-                    }
-                    ppg_950.features_ready = false;
-                    ppg_feature_json["wavelength"] = "950nm";
-                    ppg_feature_json["950nm_ppg_hr"] = ppg_950.currentFeatures.ppg_hr;
-                    ppg_feature_json["950nm_ppg_rr_int"] = (uint32_t)ppg_950.currentFeatures.ppg_rr_int;
-                    ppg_feature_json["950nm_pulse_st"] = (uint32_t)ppg_950.currentFeatures.pulse_st;
-                    ppg_feature_json["950nm_pulse_midt"] = (uint32_t)ppg_950.currentFeatures.pulse_midt;
-                    ppg_feature_json["950nm_pulse_endt"] = (uint32_t)ppg_950.currentFeatures.pulse_endt;
-                    ppg_feature_json["950nm_pulse_height"] = (uint32_t)ppg_950.currentFeatures.pulse_height;
-                    ppg_feature_json["950nm_pulse_width"] = (uint32_t)ppg_950.currentFeatures.pulse_width;
-                }
-                if (ppg_810.features_ready){
-                    ppg_810.features_ready = false;
-                    ppg_feature_json["wavelength"] = "810nm";
-                    ppg_feature_json["810nm_ppg_hr"] = ppg_810.currentFeatures.ppg_hr;
-                    ppg_feature_json["810nm_ppg_rr_int"] = (uint32_t)ppg_810.currentFeatures.ppg_rr_int;
-                    ppg_feature_json["810nm_pulse_st"] = (uint32_t)ppg_810.currentFeatures.pulse_st;
-                    ppg_feature_json["810nm_pulse_midt"] = (uint32_t)ppg_810.currentFeatures.pulse_midt;
-                    ppg_feature_json["810nm_pulse_endt"] = (uint32_t)ppg_810.currentFeatures.pulse_endt;
-                    ppg_feature_json["810nm_pulse_height"] = (uint32_t)ppg_810.currentFeatures.pulse_height;
-                    ppg_feature_json["810nm_pulse_width"] = (uint32_t)ppg_810.currentFeatures.pulse_width;
-                }
-                if (ppg_670.features_ready){
-                    ppg_670.features_ready = false;
-                    ppg_feature_json["wavelength"] = "670nm";
-                    ppg_feature_json["670nm_ppg_hr"] = ppg_670.currentFeatures.ppg_hr;
-                    ppg_feature_json["670nm_ppg_rr_int"] = (uint32_t)ppg_670.currentFeatures.ppg_rr_int;
-                    ppg_feature_json["670nm_pulse_st"] = (uint32_t)ppg_670.currentFeatures.pulse_st;
-                    ppg_feature_json["670nm_pulse_midt"] = (uint32_t)ppg_670.currentFeatures.pulse_midt;
-                    ppg_feature_json["670nm_pulse_endt"] = (uint32_t)ppg_670.currentFeatures.pulse_endt;
-                    ppg_feature_json["670nm_pulse_height"] = (uint32_t)ppg_670.currentFeatures.pulse_height;
-                    ppg_feature_json["670nm_pulse_width"] = (uint32_t)ppg_670.currentFeatures.pulse_width;
-                }
-
-                String ppg_features;
-                serializeJson(ppg_feature_json, ppg_features);
-                mqtt_client.publish("seambp/uah/ppg_features", ppg_features.c_str());
+        // CSV for ML: PPG_<wl>,pulse_midt,ppg_hr,ppg_rr_int,pulse_st,pulse_midt,pulse_endt,pulse_height,pulse_width,ptt,pat
+        // PTT/PAT = -1 when no valid ECG reference
+        if (ppg_950.features_ready){
+            int64_t ptt950 = -1, pat950 = -1;
+            if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt950 = ptt; pat950 = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
             }
+            ppg_950.features_ready = false;
+            Serial.printf("PPG_950,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.ppg_hr,
+                ppg_950.currentFeatures.ppg_rr_int, ppg_950.currentFeatures.pulse_st,
+                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.pulse_endt,
+                ppg_950.currentFeatures.pulse_height, ppg_950.currentFeatures.pulse_width,
+                (long long)ptt950, (long long)pat950);
+        }
+        if (ppg_810.features_ready){
+            int64_t ptt810 = -1, pat810 = -1;
+            if (have_ecg_ptime && ppg_810.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_810.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt810 = ptt; pat810 = (int64_t)ppg_810.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
+            }
+            ppg_810.features_ready = false;
+            Serial.printf("PPG_810,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.ppg_hr,
+                ppg_810.currentFeatures.ppg_rr_int, ppg_810.currentFeatures.pulse_st,
+                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.pulse_endt,
+                ppg_810.currentFeatures.pulse_height, ppg_810.currentFeatures.pulse_width,
+                (long long)ptt810, (long long)pat810);
+        }
+        if (ppg_670.features_ready){
+            int64_t ptt670 = -1, pat670 = -1;
+            if (have_ecg_ptime && ppg_670.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_670.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt670 = ptt; pat670 = (int64_t)ppg_670.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
+            }
+            ppg_670.features_ready = false;
+            Serial.printf("PPG_670,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.ppg_hr,
+                ppg_670.currentFeatures.ppg_rr_int, ppg_670.currentFeatures.pulse_st,
+                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.pulse_endt,
+                ppg_670.currentFeatures.pulse_height, ppg_670.currentFeatures.pulse_width,
+                (long long)ptt670, (long long)pat670);
         }
         
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
