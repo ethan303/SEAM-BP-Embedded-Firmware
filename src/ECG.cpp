@@ -333,10 +333,14 @@ int32_t ECG::detect_rpeak() {
                             rp_det = (RP_RAW_PEAK_INDEX < RP_XFILT_LEN) ? rp_x[RP_RAW_PEAK_INDEX] : rp_x[0];
                             rp_value = rp_z[1];
                             RR_int = nsamp_ds - rp_buf[0].peak_time;
+                            Serial.printf("Raw RR INT: %d\n", RR_int);
                             // Reject if RR outside 45–200 BPM (samples: 60 = 200 BPM, 267 = 45 BPM); store as candidate for missed-peak path
                             // Though, don't skip this if this is a first peak, we want to sync back up with the heartbeats
                             if (RR_int <= (uint32_t)((60000/200) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
+                                Serial.printf("Rejecting out of range peak\n");
+                                rpeak_state = UNSTABLE; // Also unstable when we see a bad BPM or RR interval
+                                bad_rr = true;
                                 return 0;
                             }
                             if(skip_first_peak){
@@ -440,11 +444,18 @@ int32_t ECG::detect_rpeak() {
             }
             if(good_diff_count == 5){
                 rpeak_state = prev_rpeak_state;
-                if(rpeak_state == SEARCH_PEAK){
+                if(bad_rr){
+                    bad_rr = false;
+                    uint32_t avg_rr = (uint32_t)FS_L;
+                    rr_low = nsamp_ds;
+                    rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                    rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                    skip_first_peak = true;
+                } else if(rpeak_state == SEARCH_PEAK){
                     // After let-go/touch, don't use rr_ints for first window (stale); use nominal 1 s so windows aren't corrupted
                     uint32_t avg_rr = (uint32_t)FS_L;
-                    rr_low    = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                    rr_high   = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                    rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                    rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     skip_first_peak = true;
                 }

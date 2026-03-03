@@ -58,6 +58,8 @@ struct ecg_features {
     rpeak_state_t prev_rpeak_state;
     rpeak_state_t rpeak_state = INIT; // So main can access it
 
+    bool bad_rr = false;
+
 private:
   // Raw data processing (from ADS1219)
   void firFilter(int32_t); // apply FIR filter to the 1kHz data
