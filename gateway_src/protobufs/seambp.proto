@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+// This file defines the SeamPacket message format
+// See also the nanopb .options file for static memory config for SEAMBP Device
+// Protobufs are used typically as a self contained message, so define repeated fields for arrays
+
+message SeamPacketList {
+    repeated SeamPacket packets = 1;
+}
+
+message SeamPacket { // Total Packet Size: 1.3 kB (4 + 32 + 68 + 800 + 400) bytes
+    uint32 header = 1;  // 4 bytes total
+    ECGFeatures ecg_feature_packet = 2; // 32 bytes total
+    PPGFeatures ppg_feature_packet = 3; // 68 bytes total
+    repeated uint32 ecg_transmit_buffer = 4; // 2s: 800 bytes total (200Hz ECG)
+    repeated uint32 ppg_transmit_buffer = 5; // 2s: 400 bytes total (100Hz PPG)
+}
+
+message ECGFeatures { // 32 bytes total
+    uint64 abs_peak_time = 1;
+    uint32 rr_interval_ms = 2;
+    uint32 r_peak_amplitude = 3;
+    int64 baseline_amplitude = 4;
+    float hrv_ms = 5;
+    int32 heart_rate_bpm = 6;
+}
+
+message PPGFeatures { // 68 bytes total (optimize for uint32 probably)
+    int32 heart_rate_bpm = 1;
+    uint64 rr_interval_ms = 2;
+    uint64 pulse_start_time = 3;
+    uint64 pulse_mid_time = 4;
+    uint64 pulse_end_time = 5;
+    uint64 pulse_height = 6;
+    uint64 pulse_width_ms = 7;
+    uint64 dne_time = 8;
+    uint64 dns_time = 9;
+}

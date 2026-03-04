@@ -1,0 +1,8 @@
+# Defines the static memory size for the ESP32S3 using nanopb
+
+SeamPacketList max_count:50 # Should be about 65kB usage with 50
+
+
+# Limits for waveform packets (might change this depending on heart rate?)
+SeamPacket.ecg_transmit_buffer max_count:200
+SeamPacket.ppg_transmit_buffer max_count:100
