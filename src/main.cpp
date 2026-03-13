@@ -430,7 +430,6 @@ void task_ble(void* param){
                     data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv); // restrict to 0-255
                 } else { // BLE_HK: battery (byte 2)
                     //Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
-                    
                     int bl = (int)(incoming_ble_packet.battery_level);
                     data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
@@ -743,56 +742,12 @@ void transmit_data(uint8_t idx){
     // Precondition: We are connected to WiFi and MQTT
     pb_ostream_t pb_stream = pb_ostream_from_buffer(byte_stream, SeamPacket_size);
     status = pb_encode(&pb_stream, SeamPacket_fields, p);
-
-    // Same payload as JSON for memory-overhead comparison (Arduino JSON vs nanopb)
-    JsonDocument json_doc;
-    json_doc["header"] = p->header;
-    JsonObject ecg_feat = json_doc["ecg_features"].to<JsonObject>();
-    ecg_feat["abs_peak_time"] = p->ecg_feature_packet.abs_peak_time;
-    ecg_feat["rr_interval_ms"] = p->ecg_feature_packet.rr_interval_ms;
-    ecg_feat["r_peak_amplitude"] = p->ecg_feature_packet.r_peak_amplitude;
-    ecg_feat["baseline_amplitude"] = (int64_t)p->ecg_feature_packet.baseline_amplitude;
-    ecg_feat["hrv_ms"] = p->ecg_feature_packet.hrv_ms;
-    ecg_feat["heart_rate_bpm"] = p->ecg_feature_packet.heart_rate_bpm;
-    for (int w = 0; w < 3; w++) {
-        const PPGFeatures* pf = (w == 0) ? &p->ppg_feature_packet_950 : (w == 1) ? &p->ppg_feature_packet_810 : &p->ppg_feature_packet_670;
-        const char* key = (w == 0) ? "ppg_features_950" : (w == 1) ? "ppg_features_810" : "ppg_features_670";
-        JsonObject po = json_doc[key].to<JsonObject>();
-        po["heart_rate_bpm"] = pf->heart_rate_bpm;
-        po["rr_interval_ms"] = pf->rr_interval_ms;
-        po["pulse_start_time"] = pf->pulse_start_time;
-        po["pulse_mid_time"] = pf->pulse_mid_time;
-        po["pulse_end_time"] = pf->pulse_end_time;
-        po["pulse_height"] = pf->pulse_height;
-        po["pulse_width_ms"] = pf->pulse_width_ms;
-        po["dne_time"] = pf->dne_time;
-        po["dns_time"] = pf->dns_time;
-    }
-    JsonArray ecg_wf = json_doc["ecg_wf"].to<JsonArray>();
-    JsonArray ppg_950_wf = json_doc["ppg_950_wf"].to<JsonArray>();
-    JsonArray ppg_810_wf = json_doc["ppg_810_wf"].to<JsonArray>();
-    JsonArray ppg_670_wf = json_doc["ppg_670_wf"].to<JsonArray>();
-    for (int i = 0; i < 200; i++) ecg_wf.add(p->ecg_transmit_buffer[i]);
-    for (int i = 0; i < 100; i++) {
-        ppg_950_wf.add(p->ppg_transmit_buffer_950[i]);
-        ppg_810_wf.add(p->ppg_transmit_buffer_810[i]);
-        ppg_670_wf.add(p->ppg_transmit_buffer_670[i]);
-    }
-    size_t json_serial_len = measureJson(json_doc);
-
-
-
-
-
     if(!status){
         Serial.printf("TRANSMIT TASK: Error encoding protobuf\n");
         return;
     } else {
         Serial.printf("TRANSMIT TASK: Encoded Protobuf, bytes written: %d\n", pb_stream.bytes_written);
     }
-    Serial.printf("TRANSMIT TASK: Protobuf %u bytes, JSON %u bytes (JSON overhead +%u, doc mem %u)\n",
-                  (unsigned)pb_stream.bytes_written, (unsigned)json_serial_len,
-                  (unsigned)(json_serial_len - pb_stream.bytes_written), (unsigned)json_doc.memoryUsage());
     mqtt_client.publish("seambp/uah/seampacket", byte_stream, pb_stream.bytes_written);
 }
 

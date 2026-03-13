@@ -14,15 +14,17 @@ import json
 import protobufs.seambp_pb2 as seambp_pb
 from google.protobuf import json_format # for dictionary conversion
 
-from gateway_config import (
-    BROKER,
-    PORT,
-    TOPIC_DEBUG_ECG,
-    TOPIC_DEBUG_PPG,
-    TOPIC_ECG_FEATURES,
-    TOPIC_PPG_FEATURES,
-    TOPIC_SEAMPACKET
-)
+BROKER = "192.168.30.122"
+PORT = 1883
+WINDOW_SIZE = 1600
+
+TOPIC_ECG_WF = "seambp/uah/ecg_wf"
+TOPIC_PPG_WF = "seambp/uah/ppg_wf"
+TOPIC_DEBUG_ECG = "seambp/uah/debug_ecg"
+TOPIC_DEBUG_PPG = "seambp/uah/debug_ppg"
+TOPIC_ECG_FEATURES = "seambp/uah/ecg_features"
+TOPIC_PPG_FEATURES = "seambp/uah/ppg_features"
+TOPIC_SEAMPACKET = "seambp/uah/seampacket"
 
 class GatewayPlottingWindow(QMainWindow):
     """Overlay waveform viewer: each message replaces plot data (no rolling buffers)."""

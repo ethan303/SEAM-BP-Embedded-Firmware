@@ -17,6 +17,7 @@ struct PPG_Features {
     uint64_t pulse_endt; // pulse end time (ms)
     uint64_t pulse_height;  // Amplitude from start to peak
     uint64_t pulse_width;   // Width from start to end (ms)
+    uint64_t dn_time;
 };
 
 // Peak detection constants

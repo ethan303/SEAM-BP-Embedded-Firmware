@@ -116,7 +116,7 @@ void ECG::update_baseline() {
             if(abs(bl_diff) > BASELINE_UNSTABLE_THRESH_ECG && rpeak_state != UNSTABLE && rpeak_state != WAKE){
                 prev_rpeak_state = rpeak_state;
                 rpeak_state = UNSTABLE;
-                //Serial.printf("Baseline unstable! Putting peak state in UNSTABLE\n");
+                Serial.printf("PROCESSING: [ECG] - Baseline unstable! Putting peak state in UNSTABLE\n");
             }
             n_baseline = 0;
             sum_baseline = 0;
@@ -149,11 +149,12 @@ int32_t ECG::detect_rpeak() {
             /*  INIT STATE
                 Takes 3s to calculate initial threshold for learning phase
             */
+            init_counter++;
             if(rp_z[0] > rp_max_sample){ // Just finding max val here
                 rp_max_sample = rp_z[0];
             }
             rp_avg_sample += rp_z[0]; // Accumulate sum for avg calculation
-            if(nsamp_ds >= 4*FS_L){ // Finished running initial threshold phase (3s)
+            if(init_counter >= 4*FS_L){ // Finished running initial threshold phase (3s)
                 rp_avg_sample /= 3*FS_L; // Average
                 rp_initial_threshold = (rp_max_sample - rp_avg_sample)/2 + rp_avg_sample; 
                 rpeak_state = LEARNING;
@@ -169,6 +170,7 @@ int32_t ECG::detect_rpeak() {
              /*  LEARNING STATE
                 Takes 2 more seconds to calculate other thresholds for learning phase
             */
+            init_counter++;
             if(rp_z[0] > rp_z[1]){
                 // Have slope rise currently
                 NewSlopeRise = true;
@@ -191,7 +193,7 @@ int32_t ECG::detect_rpeak() {
                 }
             }
             OldSlopeRise = NewSlopeRise;
-            if(nsamp_ds >= 5*FS_L + 4*FS_L){ // End of 2s period (we might shorten this for the bottle)
+            if(init_counter >= 5*FS_L + 4*FS_L){ // End of 2s period (we might shorten this for the bottle)
                 if(rp_num_init_peaks >= 2 && rp_num_false_peaks >= 1){ // Need div by 0 protection
                     // Now calculate noise, signal and peak thresholds as well as rr thresholds
                     // IMPORTANT: WE WILL HAVE N-1 RR INTERVALS, NOT N
@@ -211,16 +213,17 @@ int32_t ECG::detect_rpeak() {
                     spkf = temp/n_peaks;                    // Use capped count (only that many in rp_buf)
                     peakf = npkf + (spkf-npkf) * 0.5f;
                     if (avg_rr <= 0) avg_rr = (int)FS_L;
-                    rr_low   = rp_buf[0].peak_time + (uint32_t)(0.7f * avg_rr);
-                    rr_high  = rp_buf[0].peak_time + (uint32_t)(1.3f * avg_rr);
+                    rr_low = rp_buf[0].peak_time + (uint32_t)(0.7f * avg_rr);
+                    rr_high = rp_buf[0].peak_time + (uint32_t)(1.3f * avg_rr);
                     rr_missed = rp_buf[0].peak_time + (uint32_t)(1.6f * avg_rr);
                     if (rr_high < nsamp_ds) {
-                        rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                        rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                        rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                        rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                         rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     }
                 } else {
                     // No peaks or false peaks, use safe defaults here!
+                    Serial.printf("PROCESSING: [ECG] - No peaks or false peaks, using safe defaults\n");
                     npkf = (rp_noise_estimate > 0 && rp_num_false_peaks > 0) ? (rp_noise_estimate/rp_num_false_peaks) : 0;
                     spkf = rp_initial_threshold;
                     peakf = npkf + (spkf-npkf) * 0.5f;
@@ -264,8 +267,8 @@ int32_t ECG::detect_rpeak() {
                     avg_rr /= RP_LENGTH;
                     if (avg_rr <= 0) avg_rr = (int)FS_L;
                     if (avg_rr > (int)(1.5f * FS_L)) avg_rr = (int)(1.5f * FS_L);  // cap ~45 BPM
-                    rr_low  = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                    rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                    rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                    rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     rp_max_candidate = -99999;
                     rp_max_candidate_time = 0;
@@ -449,29 +452,29 @@ int32_t ECG::detect_rpeak() {
                 }
             }
             if(good_diff_count == 5){
-                //Serial.printf("Baseline stable, previous rpeak state: %d\n", prev_rpeak_state);
                 rpeak_state = prev_rpeak_state;
-                if(bad_rr){
-                    bad_rr = false;
-                    uint32_t avg_rr = (uint32_t)FS_L;
-                    rr_low = nsamp_ds;
-                    rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
-                    rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
-                    skip_first_peak = true;
-                } else if(rpeak_state == SEARCH_PEAK){
-                    // After let-go/touch, don't use rr_ints for first window (stale); use nominal 1 s so windows aren't corrupted
-                    uint32_t avg_rr = (uint32_t)FS_L;
-                    rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                    rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
-                    rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
-                    skip_first_peak = true;
-                    Serial.printf("PROCESSING: [ECG] Baseline stable! Returning to SEARCH_PEAK state\n");
+                if(prev_rpeak_state == SEARCH_PEAK){
+                    if(bad_rr){
+                        bad_rr = false;
+                        uint32_t avg_rr = (uint32_t)FS_L;
+                        rr_low = nsamp_ds;
+                        rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                        rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                        skip_first_peak = true;
+                        Serial.printf("PROCESSING: [ECG] Baseline stable! Returning to SEARCH_PEAK (from bad_rr)\n");
+                    } else {
+                        // Baseline unstable (hands shifted or motion artifacts) return to SEARCH_PEAK with nominal 1s window
+                        uint32_t avg_rr = (uint32_t)FS_L;
+                        rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
+                        rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
+                        rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
+                        skip_first_peak = true;
+                        Serial.printf("PROCESSING: [ECG] Baseline stable! Returning to SEARCH_PEAK\n");
+                    }
                 }
+                // INIT and LEARNING: no extra logic, since init_counter preserves timing
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-                
-            } else {
-                rpeak_state = UNSTABLE;
             }
         break;
 
@@ -482,7 +485,7 @@ int32_t ECG::detect_rpeak() {
             */
             // Won't get interrupted by baseline instability, so we can just reset everything
             rpeak_state = INIT;
-            nsamp_ds = 0;
+            init_counter = 0;
             rp_max_sample = 0;
             rp_avg_sample = 0;
             rp_initial_threshold = 0;

@@ -70,6 +70,7 @@ private:
   volatile uint64_t nsamp = 0;
   uint16_t nsamp_target = 0;
   bool window_wait = false;
+  uint32_t init_counter = 0;
 
   const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
   const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms

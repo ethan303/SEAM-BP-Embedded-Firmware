@@ -37,6 +37,5 @@ message PPGFeatures { // 68 bytes total (optimize for uint32 probably)
     uint64 pulse_end_time = 5;
     uint64 pulse_height = 6;
     uint64 pulse_width_ms = 7;
-    uint64 dne_time = 8;
-    uint64 dns_time = 9;
+    uint64 dn_time = 8;
 }

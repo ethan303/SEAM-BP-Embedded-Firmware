@@ -27,8 +27,7 @@ typedef struct _PPGFeatures { /* 68 bytes total (optimize for uint32 probably) *
     uint64_t pulse_end_time;
     uint64_t pulse_height;
     uint64_t pulse_width_ms;
-    uint64_t dne_time;
-    uint64_t dns_time;
+    uint64_t dn_time;
 } PPGFeatures;
 
 typedef struct _SeamPacket { /* Total Packet Size: */
@@ -61,11 +60,11 @@ extern "C" {
 #define SeamPacketList_init_default              {0, {SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default, SeamPacket_init_default}}
 #define SeamPacket_init_default                  {0, false, ECGFeatures_init_default, false, PPGFeatures_init_default, false, PPGFeatures_init_default, false, PPGFeatures_init_default, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define ECGFeatures_init_default                 {0, 0, 0, 0, 0, 0}
-#define PPGFeatures_init_default                 {0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define PPGFeatures_init_default                 {0, 0, 0, 0, 0, 0, 0, 0}
 #define SeamPacketList_init_zero                 {0, {SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero, SeamPacket_init_zero}}
 #define SeamPacket_init_zero                     {0, false, ECGFeatures_init_zero, false, PPGFeatures_init_zero, false, PPGFeatures_init_zero, false, PPGFeatures_init_zero, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 #define ECGFeatures_init_zero                    {0, 0, 0, 0, 0, 0}
-#define PPGFeatures_init_zero                    {0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define PPGFeatures_init_zero                    {0, 0, 0, 0, 0, 0, 0, 0}
 
 /* Field tags (for use in manual encoding/decoding) */
 #define ECGFeatures_abs_peak_time_tag            1
@@ -81,8 +80,7 @@ extern "C" {
 #define PPGFeatures_pulse_end_time_tag           5
 #define PPGFeatures_pulse_height_tag             6
 #define PPGFeatures_pulse_width_ms_tag           7
-#define PPGFeatures_dne_time_tag                 8
-#define PPGFeatures_dns_time_tag                 9
+#define PPGFeatures_dn_time_tag                  8
 #define SeamPacket_header_tag                    1
 #define SeamPacket_ecg_feature_packet_tag        2
 #define SeamPacket_ppg_feature_packet_950_tag    3
@@ -136,8 +134,7 @@ X(a, STATIC,   SINGULAR, UINT64,   pulse_mid_time,    4) \
 X(a, STATIC,   SINGULAR, UINT64,   pulse_end_time,    5) \
 X(a, STATIC,   SINGULAR, UINT64,   pulse_height,      6) \
 X(a, STATIC,   SINGULAR, UINT64,   pulse_width_ms,    7) \
-X(a, STATIC,   SINGULAR, UINT64,   dne_time,          8) \
-X(a, STATIC,   SINGULAR, UINT64,   dns_time,          9)
+X(a, STATIC,   SINGULAR, UINT64,   dn_time,           8)
 #define PPGFeatures_CALLBACK NULL
 #define PPGFeatures_DEFAULT NULL
 
@@ -154,10 +151,10 @@ extern const pb_msgdesc_t PPGFeatures_msg;
 
 /* Maximum encoded size of messages (where known) */
 #define ECGFeatures_size                         50
-#define PPGFeatures_size                         99
+#define PPGFeatures_size                         88
 #define PROTOBUFS_SEAMBP_PB_H_MAX_SIZE           SeamPacketList_size
-#define SeamPacketList_size                      57280
-#define SeamPacket_size                          2861
+#define SeamPacketList_size                      56620
+#define SeamPacket_size                          2828
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -2,61 +2,108 @@ import sys
 import asyncio
 import json
 import aiomqtt
+import requests
 import protobufs.seambp_pb2 as seambp_pb
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QThread, pyqtSignal
 from google.protobuf import json_format # for dictionary conversion
+from gateway_plotting import GatewayPlottingWindow
+from pynput import keyboard
 
-from gateway_config import ( # Configuration constants
-    BROKER, PORT,
-    TOPIC_ECG_WF, TOPIC_PPG_WF,
-    TOPIC_ECG_FEATURES, TOPIC_PPG_FEATURES,
-    TOPIC_SEAMPACKET
-)
-from gateway_debug import GatewayWindow
-from gateway_debug import AsyncMqttQThread # custom QThread for running aiomqtt for sending to UI
+BROKER = "192.168.30.122"
+PORT = 1883
+WINDOW_SIZE = 1600
+
+TOPIC_ECG_WF = "seambp/uah/ecg_wf"
+TOPIC_PPG_WF = "seambp/uah/ppg_wf"
+TOPIC_DEBUG_ECG = "seambp/uah/debug_ecg"
+TOPIC_DEBUG_PPG = "seambp/uah/debug_ppg"
+TOPIC_ECG_FEATURES = "seambp/uah/ecg_features"
+TOPIC_PPG_FEATURES = "seambp/uah/ppg_features"
+TOPIC_SEAMPACKET = "seambp/uah/seampacket"
+
+DEBUG = None
+ml_endpoint = "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp"
+vital_endpoint = "https://post-vitals-n5tnnlmoxq-uc.a.run.app"
 
 if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-DEBUG = 0 # Set to 1 to show the main window
 
-async def mqtt_handler():
-    print("MQTT HANDLER: Connecting to broker")
-    async with aiomqtt.Client(hostname=BROKER, port=PORT) as client:
-        print("MQTT HANDLER: Connected to broker!")
-        await client.subscribe(TOPIC_ECG_WF)
-        await client.subscribe(TOPIC_PPG_WF)
-        await client.subscribe(TOPIC_ECG_FEATURES)
-        await client.subscribe(TOPIC_PPG_FEATURES)
-        await client.subscribe(TOPIC_SEAMPACKET)
-        print("MQTT HANDLER: Subscribed to topics!")
+class AsyncMqttQThread(QThread):
+    """ Runs an asyncio event loop, ran as a QThread derived class for ease of connecting
+        a debug window using GatewayPlottingWindow() declaration     
+    """
+
+    data_signal = pyqtSignal(dict)
+
+    def __init__(self, broker=BROKER, port=PORT, parent=None):
+        super().__init__(parent)
+        self.broker = broker
+        self.port = port
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self.endpoint_data = {}
+
+    def run(self):
+        if sys.platform == "win32":
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        else:
+            asyncio.set_event_loop_policy(asyncio.DefaultEventLoopPolicy())
+        self._loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self._loop)
+        try:
+            self._loop.run_until_complete(self._mqtt_loop())
+        finally:
+            self._loop.close()
+
+    async def _mqtt_loop(self):
+        print("MQTT THREAD: Connecting to broker...")
+        async with aiomqtt.Client(hostname=self.broker, port=self.port) as client:
+            await client.subscribe(TOPIC_SEAMPACKET)
+            print("MQTT THREAD: Connected to broker and subcribed to SeamPacket topic!")
+            async for message in client.messages:
+                self._handle_message(message)
+
+    def _handle_message(self, message):
         packet = seambp_pb.SeamPacket()
-        async for message in client.messages:
-            if message.topic.matches("seambp/uah/seampacket"):
-                print("Received SEAMPacket, decoding...")
-                try:
-                    packet.ParseFromString(message.payload)
-                except Exception as e:
-                    print("Error parsing protobuf message")
-                    continue
-                packet_dict = json_format.MessageToDict(packet)
-                print(packet_dict)
+        print("MQTT THREAD: Received SEAMPacket, decoding...")
+        try:
+            packet.ParseFromString(message.payload)
+        except Exception as e:
+            print("MQTT THREAD: Error parsing protobuf message")
+        packet_dict = json_format.MessageToDict(packet)
+        if DEBUG == 1: # Only send to UI window if we are in a debug build
+            self.data_signal.emit(packet_dict)
+        else:
+            print("MQTT THREAD: Saving SeamPacket for transmission with endpoints...")
+            self._endpoint_send()
 
-
+    def _endpoint_send():
+        ''' Assembles into endpoint data json for transmission
+            Each transmission with endpoint needs 5 packets, with total:
+            - 1000 values for ECG Waveform
+            - 1500 values for PPG Waveforms
+            - 120 values for PPG Features
+            - 25 values for ECG Features
+        '''
 
 if __name__ == "__main__":
-    if DEBUG != 0: # Debug mode should not be run on the pi server in eb205
-        app = QApplication(sys.argv)
-        window = GatewayWindow() # Create an instance of the GatewayWindow class
-        window.show()
-        mqtt_thread = AsyncMqttQThread() # Create an instance of the AsyncMqttQThread (QThread) class
+    try:
+        DEBUG = int(sys.argv[1]) # Get debug setting (1 or 0) from input
+    except (IndexError) as e:
+        print("SETUP: Please enter a DEBUG option")
+        sys.exit(1)
+    app = QApplication(sys.argv)
+    mqtt_thread = AsyncMqttQThread() # Create an instance of the AsyncMqttQThread (QThread) class
+    mqtt_thread.start() # Start the thread
+    if DEBUG == 1: # Debug mode should not be run on the pi server in eb205
+        print("SETUP: Entering debug mode, beginning debug window and attaching signal...")
+        window = GatewayPlottingWindow() # Create an instance of the GatewayWindow class
         mqtt_thread.data_signal.connect(window.on_data_received) # Connect the data_signal to the on_data_received slot
-        mqtt_thread.start() # Start the thread
-        sys.exit(app.exec_())
+        window.show()
     else:
-        asyncio.run(mqtt_handler())
-
+        print("SETUP: Entering production mode...")
+    sys.exit(app.exec_())
     
     
 
