@@ -12,6 +12,8 @@
 //#include "../lib/ble_callbacks.h"
 #include <esp_pm.h>
 #include "mbedtls/aes.h" // <- BLE beacon encryption
+#include "../lib/seambp.pb.h"
+#include "pb_encode.h"
 
 const char* ntpServer = "pool.ntp.org";
 TaskHandle_t procTask_h;
@@ -24,10 +26,13 @@ TaskHandle_t housekeepTask_h;
 TaskHandle_t bleTask_h;
 TaskHandle_t bleShowcaseTask_h;
 EventGroupHandle_t sysEvent_h;
+EventGroupHandle_t wifiEvent_h;
 QueueHandle_t eventReq_h;
 QueueHandle_t ecgQueue_h;
 QueueHandle_t bleQueue_h;
 QueueHandle_t ppgFrameQueue_h;
+QueueHandle_t ReadyPacketQueue_h;
+QueueHandle_t FreePacketQueue_h;
 SemaphoreHandle_t i2c_lock;
 
 JsonDocument ppg_debug_json;
@@ -114,6 +119,8 @@ struct ppg_frame {
     uint32_t timestamp; // In numsamp
 };
 
+SeamPacketList packet_list;
+
 Adafruit_MAX17048 battery_monitor;
 
 void sendSerial(int32_t wl1, int32_t wl2, int32_t wl3, int32_t ecg);
@@ -141,9 +148,9 @@ void IRAM_ATTR ecgWakeISR();
 void IRAM_ATTR ppgRdyISR();
 
 float current_battery();
+void wifi_event_handler(WiFiEvent_t);
 
-
-
+void transmit_data(uint8_t);
 
 /*------- RTOS Tasks -------*/ 
 void task_manager(void*);       // Manages wakeups for events
@@ -152,6 +159,7 @@ void task_process(void*);
 void task_data_transmit(void*);
 void task_housekeeping(void*);  // Polls battery
 void task_ble(void*);
+void task_wifi(void*);
 
 // -> High priority acquisition tasks
 void task_ecg_acquire(void*);       // Awoken by interrupt attached to RDY pin on ADS1219
@@ -167,7 +175,9 @@ void setup(){
 	Serial.begin(460800);
 	delay(1000);
     
+    WiFi.onEvent(wifi_event_handler); // Connect event handler
     mqtt_client.setServer(broker_id, broker_port);
+    mqtt_client.setBufferSize(4096); // Try larger mqtt buffer size!
     ble_init();
     gpio_init();
     configTime((-5*3600), 0, ntpServer);
@@ -178,14 +188,14 @@ void setup(){
         esp_pm_configure(&pm_config); // Enable automatic light sleep
     #endif
     
-    sensor_init(); // Initialize ECG, PPG, and Battery monitor hardware & I2C bus
+    sensor_init(); // Initialize ECG, PPG, Battery monitor hardware & I2C bus
 	
 	for(int i=0; i<20; i++){
 		// Flash LED to signal full READY
 		digitalWrite(LED_BUILTIN, HIGH);
-		delay(20);
+		delay(40);
 		digitalWrite(LED_BUILTIN, LOW);
-		delay(20);
+		delay(40);
 	}
 
     // No matter if it's a debug run , we need ECG acq interrupt & HP task
@@ -194,10 +204,20 @@ void setup(){
     eventReq_h = xQueueCreate(20, sizeof(event));
     ecgQueue_h = xQueueCreate(30, sizeof(int32_t));
     ppgFrameQueue_h = xQueueCreate(20, sizeof(ppg_frame));
+    ReadyPacketQueue_h = xQueueCreate(50, sizeof(uint8_t)); // Processing -> Transmit
+    FreePacketQueue_h = xQueueCreate(50, sizeof(uint8_t));  // Transmit -> Processing
     i2c_lock = xSemaphoreCreateMutex();
     xTaskCreate(task_ecg_acquire, "ECGAcqTask", 4096, NULL, 19, &ecgAcqTask_h);
     xTaskCreate(task_ppg_acquire, "PPGAcqTask", 4096, NULL, 18, &ppgAcqTask_h);
 
+    for(int i = 0; i < 20; i++){ // Prime the free queue so the processing task can take from it
+        packet_list.packets[i].has_ecg_feature_packet = true;
+        packet_list.packets[i].has_ppg_feature_packet_950 = true;
+        packet_list.packets[i].has_ppg_feature_packet_810 = true;
+        packet_list.packets[i].has_ppg_feature_packet_670 = true;
+        xQueueSend(FreePacketQueue_h, &i, 0);
+    }
+    
     // Encryption init
     mbedtls_aes_init(&aes);
     mbedtls_aes_setkey_enc(&aes, (const unsigned char*)aes_key, 128);
@@ -217,28 +237,31 @@ void setup(){
         mqtt_client.connect("SEAM-BP-DebugClient");
         delay(2000);
         if(mqtt_client.connected()){
-            // Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
         } else {
-            // Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
         }
-        // Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
+        Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
-        attachInterrupt(digitalPinToInterrupt(A2), ppgRdyISR, FALLING);
+        attachInterrupt(digitalPinToInterrupt(PIN_ECG_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
+        attachInterrupt(digitalPinToInterrupt(PIN_PPG_RDY), ppgRdyISR, FALLING);
+        
     #else
-    // Use non-debug configuration once we've found the ideal PPG setup
-        // Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
+        Serial.println("SETUP: SEAM-BP device online, initializing peripherals...");
         sysEvent_h = xEventGroupCreate();
-        xTaskCreatePinnedToCore(task_data_transmit, "DataTransmitTask", 4096, NULL, 15, &transmitTask_h, 1); // Pin to core 1
-        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 16, &bleTask_h, 1); // Pin to core 1
-        xTaskCreate(task_process, "ProcessingTask", 10240, NULL, 18, &procTask_h);
-        xTaskCreate(task_housekeeping, "HousekeepingTask", 10240, NULL, 7, &housekeepTask_h);
+        wifiEvent_h = xEventGroupCreate();
+        xTaskCreatePinnedToCore(task_data_transmit, "DataTransmitTask", 10240, NULL, 15, &transmitTask_h, 0); // Pin to core 0
+        xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 18, &bleTask_h, 0); // Pin to core 0
+        xTaskCreatePinnedToCore(task_process, "ProcessingTask", 10240, NULL, 18, &procTask_h, 1);
+        xTaskCreate(task_housekeeping, "HousekeepingTask", 4096, NULL, 7, &housekeepTask_h);
         xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 6, &managerTask_h); // Init manager last
-
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
+        attachInterrupt(digitalPinToInterrupt(PIN_ECG_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
+        attachInterrupt(digitalPinToInterrupt(PIN_PPG_RDY), ppgRdyISR, FALLING);
 
-        Manager.schedule_event(HOUSEKEEPING, 20000, true);
+
+        Manager.schedule_event(HOUSEKEEPING, 60000, true);
     #endif
 	
   
@@ -256,7 +279,6 @@ void task_manager(void* param){
 
         // Before going back to sleep, need to make sure all tasks that involve hardware are done executing
         // we should do this ONLY if an event is longer than our tickless light sleep threshold, which I've selected for 2s for now (will need to play around with this)
-
         vTaskDelay(pdMS_TO_TICKS(10)); // Give plenty of time for callbacks to set bits
 
         while(xEventGroupGetBits(sysEvent_h) != 0){ // Wait for all running tasks to end
@@ -270,7 +292,7 @@ void task_manager(void* param){
         
         time_next_event = Manager.get_time_until_next_event();
         if(time_next_event >= TICKLESS_THRESHOLD_MS){ // We have enough time before the next event to go to sleep
-            // Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
+            Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
             digitalWrite(LED_BUILTIN, LOW);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
@@ -278,7 +300,7 @@ void task_manager(void* param){
             #endif
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else if(time_next_event <= TICKLESS_THRESHOLD_MS && time_next_event > 0){
-            // Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
+            Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
             digitalWrite(LED_BUILTIN, LOW);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
@@ -293,43 +315,85 @@ void task_manager(void* param){
 
 void task_process(void* param){
     int32_t ecg_sample;
-    
+    ppg_frame ppg_sample;
+    bool data_ready = false;
+    uint64_t curr_ecg_peak_time = 0;
+    bool have_ecg_peak = false;
+    bool all_features_ready = false;
+    uint16_t ptt_ms; // Only associated with PPG 950nm
+    uint16_t pat_ms;
+    uint16_t idx = 0;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);        // Notifed by wake ISR, not the task_manager
 
         // Debounce to see if this was an actual touch
-        vTaskDelay(250);
+        vTaskDelay(pdMS_TO_TICKS(250));
         if(digitalRead(PIN_LOP) || digitalRead(PIN_LON)){ continue; }// Kill this iteration if either are high (not touching)
         digitalWrite(LED_BUILTIN, HIGH);
         xEventGroupSetBits(sysEvent_h, PROCESSING_BIT); // Let task_manager know we're running and to wait on us
+        xEventGroupSetBits(wifiEvent_h, WIFI_DATA_TRANSMISSION_BIT);
         xTaskNotifyGive(bleTask_h);
+        xTaskNotifyGive(transmitTask_h);
         ecg_wakeup(); // Powers on ECG
-        // Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
+        Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
 
             while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
                 myECG.update(ecg_sample);
+                if (myECG.ecg_features_ready) {
+                    myECG.ecg_features_ready = false;
+                    curr_ecg_peak_time = myECG.ECG_Features.abs_peak_time;
+                    have_ecg_peak = true;
+                }
+            }
+
+            while(xQueueReceive(ppgFrameQueue_h, &ppg_sample, 0)){
+                ppg_670.update(ppg_sample.wl_670_val);
+                ppg_810.update(ppg_sample.wl_810_val);
+                ppg_950.update(ppg_sample.wl_950_val);
+                all_features_ready = (ppg_670.features_ready && ppg_810.features_ready && ppg_950.features_ready);
+                if (all_features_ready && have_ecg_peak && ((ppg_950.currentFeatures.pulse_midt - curr_ecg_peak_time) < 500)) {
+                    // All PPG features ready and ECG peak available; PTT window 0–500 ms for this heartbeat
+                    Serial.printf("PROCESSING: All features ready, assembling packet and sending...\n");
+                    ppg_950.features_ready = false;
+                    ppg_810.features_ready = false;
+                    ppg_670.features_ready = false;
+                    ptt_ms = ppg_950.currentFeatures.pulse_midt - curr_ecg_peak_time;
+                    pat_ms = ppg_950.currentFeatures.pulse_st - curr_ecg_peak_time;
+                    if(xQueueReceive(FreePacketQueue_h, &idx, 0)){
+                        // Get an index from the pool of free ones if available
+                        memcpy(&packet_list.packets[idx].ecg_feature_packet, &myECG.ECG_Features, sizeof(myECG.ECG_Features));
+                        memcpy(&packet_list.packets[idx].ppg_feature_packet_950, &ppg_950.currentFeatures, sizeof(ppg_950.currentFeatures));
+                        memcpy(&packet_list.packets[idx].ppg_feature_packet_810, &ppg_810.currentFeatures, sizeof(ppg_810.currentFeatures));
+                        memcpy(&packet_list.packets[idx].ppg_feature_packet_670, &ppg_670.currentFeatures, sizeof(ppg_670.currentFeatures));
+                        memcpy(&packet_list.packets[idx].ecg_transmit_buffer, &myECG.transmit_buffer, sizeof(myECG.transmit_buffer));
+                        memcpy(&packet_list.packets[idx].ppg_transmit_buffer_950, &ppg_950.transmit_buffer, sizeof(ppg_950.transmit_buffer));
+                        memcpy(&packet_list.packets[idx].ppg_transmit_buffer_810, &ppg_810.transmit_buffer, sizeof(ppg_810.transmit_buffer));
+                        memcpy(&packet_list.packets[idx].ppg_transmit_buffer_670, &ppg_670.transmit_buffer, sizeof(ppg_670.transmit_buffer));
+                        xQueueSend(ReadyPacketQueue_h, &idx, 0); // Send index to transmit data task to signal ready
+                    } else {
+                        // Empty, so no free ones left, probably offline and overflowed
+                        // TODO: Implement popping an index from ReadyPacketQueue_h for circular implementation
+                    }
+                }
             }
             
             vTaskDelay(pdMS_TO_TICKS(10)); // Wait 10ms before next batch
 
-            // Here, met polling register condition and saw that user is no longer touching bottle
-            // set xEventBit to 0 (signal to task_manager that we're done)
-            // Also break from this inner loop to continue blocking!
             if(digitalRead(PIN_LOP) || digitalRead(PIN_LON)){
                 // If one high, user stopped touching, debounce and check again
-                vTaskDelay(250);
+                vTaskDelay(pdMS_TO_TICKS(250));
                 if(digitalRead(PIN_LOP) || digitalRead(PIN_LON)){
                     break;
                 }
             }
         }
         // Here, notify task manager that we're done (Event bit clear)
-        myECG.rpeak_state = WAKE;
         ecg_sleep();
         xQueueReset(ecgQueue_h); // Flush ECG queue
         digitalWrite(LED_BUILTIN, LOW);
-        xEventGroupClearBits(sysEvent_h, PROCESSING_BIT);
+        // Wake up the transmit task
+        xEventGroupClearBits(sysEvent_h, PROCESSING_BIT); // set xEventBit to 0 (signal to task_manager that we're done)
     }
 }
 
@@ -353,7 +417,7 @@ void task_ble(void* param){
             bool processing = ((xEventBits&PROCESSING_BIT) != 0) ? true : false;
             if(!housekeep && !processing && (uxQueueMessagesWaiting(bleQueue_h) == 0)){ // If neither task are running, then we don't need BLE anymore running
                 // Also check that we didn't miss anything in the off-chance
-                // Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
+                Serial.printf("BLE TASK: All processes requiring BLE done, breaking...\n");
                 break;
             }
             
@@ -365,12 +429,12 @@ void task_ble(void* param){
                     int hrv = (int)(incoming_ble_packet.hrv);
                     data_to_send[1] = (uint8_t)((hrv < 0) ? 0 : (hrv > 255) ? 255 : hrv); // restrict to 0-255
                 } else { // BLE_HK: battery (byte 2)
-                    // Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
+                    //Serial.printf("BLE TASK: Receiving battery level BLE packet...\n");
                     
                     int bl = (int)(incoming_ble_packet.battery_level);
                     data_to_send[2] = (uint8_t)((bl < 0) ? 0 : (bl > 100) ? 100 : bl); // restrict to 0-100
                 }
-                // Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
+                //Serial.printf("BLE TASK: packet [HR=%u HRV=%u Bat=%u]\n", data_to_send[0], data_to_send[1], data_to_send[2]);
                 memcpy(in_block, data_to_send, 3);
                 mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, in_block, out_block);
                 memcpy(encrpyted_ble_data, out_block, 3);
@@ -378,11 +442,10 @@ void task_ble(void* param){
                 //Serial.printf("BLE TASK: Broadcasting encrypted BLE data: [HR:%u HRV=%u Bat=%u]\n", encrpyted_ble_data[0], encrpyted_ble_data[1], encrpyted_ble_data[2]);
                 // TAKE FIRST 3 BYTES
             }
-            // TODO: also encrypt data before sending for final production
         }
         
         // Stop advertising, close connection when processing task is done
-        // Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
+        Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
         advertising->stop();
         xEventGroupClearBits(sysEvent_h, BLE_BIT);
     }
@@ -393,77 +456,188 @@ void task_data_transmit(void* param){
     bool running = false;
     uint32_t ulNotifyValue;
     event req_event;
+    EventBits_t xBits;
+    uint8_t pidx;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-
-        // Serial.printf("DATA TRANSMIT: Attempting data transmission...\n");
-        // Can't stay connected to MQTT during light sleep, so try connection here
-        mqtt_client.connect("SEAM-BP Device");
-        vTaskDelay(pdMS_TO_TICKS(2000));
-        if(!mqtt_client.connected()){
-            Serial.printf("DATA TRANSMIT: MQTT Broker connection failed... rescheduling transmission\n");
-            req_event.type = DATA_TRANSMIT;
-            req_event.periodic = false;
-            req_event.period_ms = 5000;
-            xQueueSend(eventReq_h, &req_event, 0);
-        } else {
-            // Serial.printf("DATA TRANSMIT: Transmitting data...\n");
-            //transmit_data(); // Checks buffers
-            mqtt_client.disconnect(); // Force disconnect
+        xEventGroupSetBits(sysEvent_h, DATA_TRANSMIT_BIT);
+        WiFi.begin(); // Start the WiFi connection process, callback will set this via notification
+        // Wait for up to 10s for connection!
+        if(ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000)) != 0){ // If we were notified...
+            if((xEventGroupGetBits(wifiEvent_h) & WIFI_TIME_SYNC_BIT) == 1){
+                time_sync();
+                xEventGroupClearBits(wifiEvent_h, WIFI_TIME_SYNC_BIT);
+            }
+            
+            if((xEventGroupGetBits(wifiEvent_h) & WIFI_DATA_TRANSMISSION_BIT) == 0x02){
+                // Else, we need to transmit data
+                mqtt_client.connect("SEAM-BP Device");
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                while(uxQueueMessagesWaiting(ReadyPacketQueue_h) > 0 || (xEventGroupGetBits(sysEvent_h) & PROCESSING_BIT) == PROCESSING_BIT){
+                    if(xQueueReceive(ReadyPacketQueue_h, &pidx, 50)){
+                        // We have a ready packet waiting
+                        Serial.printf("TRANSMIT TASK: Attempting data transmission over MQTT, with index: %d\n", pidx);
+                        if(mqtt_client.connected()){
+                            Serial.printf("TRANSMIT TASK: Transmitting data...\n");
+                            transmit_data(pidx);
+                        } else {
+                            Serial.printf("TRANSMIT TASK: MQTT Broker connection failed... rescheduling transmission\n");
+                            req_event.type = DATA_TRANSMIT;
+                            req_event.periodic = false;
+                            req_event.period_ms = 5000;
+                            xQueueSend(eventReq_h, &req_event, 0); 
+                        }
+                        xQueueSend(FreePacketQueue_h, &pidx, 0);
+                    }
+                    mqtt_client.loop(); 
+                }
+                mqtt_client.disconnect(); // Force disconnect
+                xEventGroupClearBits(wifiEvent_h, WIFI_DATA_TRANSMISSION_BIT);
+            }
+            WiFi.disconnect(); // Event bit for this task is cleared in WiFi event callback
         }
-        xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT); 
+        xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT);
     }
 }
 
 void task_housekeeping(void* param){
     float battery_level;
-    bool alert_battery;
-    bool alerted_ble = false;
-    static uint8_t ble_retry_count = 0;
-    static uint8_t wifi_retry_count = 0;
     struct ble_packet ble_hk_packet;
     for(;;){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // BLOCK - wait for task manager notification
         digitalWrite(LED_BUILTIN, HIGH);
-        xTaskNotifyGive(bleTask_h); // Wake BLE task to start bond and receive data to transmit to mobile app
-        
-        xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
-        if(battery_monitor.isDeviceReady()){
-            // If battery connected and ready, sample battery level
-            battery_level = (battery_monitor.cellPercent() > 100) ? 100 : battery_monitor.cellPercent(); // rail at 100%
-            // Serial.printf("HOUSEKEEPING: Battery level: %f\n", battery_level);
-            alert_battery = (battery_level < 20) ? true : false;
-        } else {
-            // Serial.printf("HOUSEKEEPING: ERROR -> MAX17048 not connected\n");
-        }
-        xSemaphoreGive(i2c_lock);
-
-
+        xEventGroupSetBits(wifiEvent_h, WIFI_TIME_SYNC_BIT);
+        xTaskNotifyGive(transmitTask_h);
+        xTaskNotifyGive(bleTask_h);
+         
+        battery_level = current_battery(); // Poll battery
         ble_hk_packet.battery_level = battery_level;
         ble_hk_packet.packet_type = BLE_HK;
         xQueueSend(bleQueue_h, &ble_hk_packet, 0); // Send to BLE task to transmit
         
-
-        while(WiFi.status() != WL_CONNECTED && wifi_retry_count < 5){
-            Serial.printf("HOUSEKEEPING: WiFi connection not established, retrying...\n");
-            WiFi.begin(ssid, password);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            wifi_retry_count++;
-        }
-        if(WiFi.status() == WL_CONNECTED){
-            // Serial.printf("HOUSEKEEPING: WiFi connected\n");
-            time_sync(); // <- might need to restrict time on time_sync, might take too long in which case
-                         // might wanna just reschedule for another time...
-            WiFi.disconnect(true); // Disconnect WiFi
-        }
-        ble_retry_count = 0;
-        wifi_retry_count = 0;
         digitalWrite(LED_BUILTIN, LOW);
         xEventGroupClearBits(sysEvent_h, HOUSEKEEPING_BIT);
     }
 }
 
+void task_debug(void* param){
+    // Task that is only awoken to assemble JSON and send over MQTT
+    uint64_t start_time;
+    int32_t ecg_sample;
+    struct ppg_frame ppg_in_frame;
+    uint16_t k = 0;
+    bool lop, lon;
+    bool asleep;
+    static uint32_t last_ppg_rate_check_ms = 0;
+    static uint32_t last_ppg_numSamp = 0;
+    static uint64_t curr_ecg_ptime = 0;
+    static bool have_ecg_ptime = false;
+    for(;;){
+        start_time = millis();
+        conn_maintain();
+        if(mqtt_connected){
+            mqtt_client.loop();
+        }
+        
+        // Handle ECG
+        lop = digitalRead(PIN_LOP);
+        lon = digitalRead(PIN_LON);
+        while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
+            if(!lon && !lop){
+                myECG.update(ecg_sample);
+                if(myECG.ds_samp_ready){
+                    //Serial.printf("GETTING DS_SAMP NOW\n");
+                    myECG.ds_samp_ready = false;
+                    ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
+                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE) ? 0 : myECG.ds_sample;
+                    String ecg_data;
+                    serializeJson(ecg_debug_json, ecg_data);
+                    mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
+                    if(myECG.ecg_features_ready){
+                        myECG.ecg_features_ready = false;
+                        curr_ecg_ptime = myECG.ECG_Features.abs_peak_time;
+                        have_ecg_ptime = true;
+                        // CSV for ML: ECG,abs_peak_time,rr_interval_ms,heart_rate,hrv_ms,r_peak_amplitude,baseline_amplitude
+                        Serial.printf("ECG,%llu,%u,%d,%.1f,%u,%lld\n",
+                            myECG.ECG_Features.abs_peak_time,
+                            myECG.ECG_Features.rr_interval_ms,
+                            myECG.ECG_Features.heart_rate_bpm,
+                            myECG.ECG_Features.hrv_ms,
+                            myECG.ECG_Features.r_peak_amplitude,
+                            (long long)myECG.ECG_Features.baseline_amplitude);
+                    }
+                }
+            }
+        }
 
+        // Handle PPG
+        while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
+            // Assemble JSON and send
+            // Current values in timeslot 0 for LPF output should be it
+            ppg_950.update((float)ppg_in_frame.wl_950_val);
+            ppg_810.update((float)ppg_in_frame.wl_810_val);
+            ppg_670.update((float)ppg_in_frame.wl_670_val);
+            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
+            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
+            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
+            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
+            String d_data;
+            serializeJson(ppg_debug_json, d_data);
+            //Serial.printf("Sending PPG Frame to MQTT\n");
+            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
+        }
+
+        // Handle PPG features - per wavelength when features are ready (heartbeat completed)
+        // CSV for ML: PPG_<wl>,pulse_midt,ppg_hr,ppg_rr_int,pulse_st,pulse_midt,pulse_endt,pulse_height,pulse_width,ptt,pat
+        // PTT/PAT = -1 when no valid ECG reference
+        if (ppg_950.features_ready){
+            int64_t ptt950 = -1, pat950 = -1;
+            if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt950 = ptt; pat950 = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
+            }
+            ppg_950.features_ready = false;
+            Serial.printf("PPG_950,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.ppg_hr,
+                ppg_950.currentFeatures.ppg_rr_int, ppg_950.currentFeatures.pulse_st,
+                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.pulse_endt,
+                ppg_950.currentFeatures.pulse_height, ppg_950.currentFeatures.pulse_width,
+                (long long)ptt950, (long long)pat950);
+        }
+        if (ppg_810.features_ready){
+            int64_t ptt810 = -1, pat810 = -1;
+            if (have_ecg_ptime && ppg_810.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_810.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt810 = ptt; pat810 = (int64_t)ppg_810.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
+            }
+            ppg_810.features_ready = false;
+            Serial.printf("PPG_810,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.ppg_hr,
+                ppg_810.currentFeatures.ppg_rr_int, ppg_810.currentFeatures.pulse_st,
+                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.pulse_endt,
+                ppg_810.currentFeatures.pulse_height, ppg_810.currentFeatures.pulse_width,
+                (long long)ptt810, (long long)pat810);
+        }
+        if (ppg_670.features_ready){
+            int64_t ptt670 = -1, pat670 = -1;
+            if (have_ecg_ptime && ppg_670.currentFeatures.pulse_midt >= curr_ecg_ptime) {
+                int64_t ptt = (int64_t)ppg_670.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
+                if (ptt <= 450) { ptt670 = ptt; pat670 = (int64_t)ppg_670.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
+            }
+            ppg_670.features_ready = false;
+            Serial.printf("PPG_670,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.ppg_hr,
+                ppg_670.currentFeatures.ppg_rr_int, ppg_670.currentFeatures.pulse_st,
+                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.pulse_endt,
+                ppg_670.currentFeatures.pulse_height, ppg_670.currentFeatures.pulse_width,
+                (long long)ptt670, (long long)pat670);
+        }
+        
+        //Serial.printf("Total time for task: %d\n", millis() - start_time);
+        vTaskDelay(pdMS_TO_TICKS(10));
+
+    }
+}
 
 void task_ecg_acquire(void* param){
     int32_t ecg_adc_val;
@@ -561,123 +735,91 @@ void IRAM_ATTR ppgRdyISR(){
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
+void transmit_data(uint8_t idx){
+    bool status;
+    const SeamPacket* p = &packet_list.packets[idx];
+    // Large buffer in BSS, not on stack, to avoid DataTransmitTask stack overflow (SeamPacket_size = 2861)
+    static byte byte_stream[SeamPacket_size];
+    // Precondition: We are connected to WiFi and MQTT
+    pb_ostream_t pb_stream = pb_ostream_from_buffer(byte_stream, SeamPacket_size);
+    status = pb_encode(&pb_stream, SeamPacket_fields, p);
 
-void task_debug(void* param){
-    // Task that is only awoken to assemble JSON and send over MQTT
-    uint64_t start_time;
-    int32_t ecg_sample;
-    struct ppg_frame ppg_in_frame;
-    uint16_t k = 0;
-    bool lop, lon;
-    bool asleep;
-    static uint32_t last_ppg_rate_check_ms = 0;
-    static uint32_t last_ppg_numSamp = 0;
-    static uint64_t curr_ecg_ptime = 0;
-    static bool have_ecg_ptime = false;
-    for(;;){
-        start_time = millis();
-        conn_maintain();
-        if(mqtt_connected){
-            mqtt_client.loop();
-        }
-        
-        // Handle ECG
-        lop = digitalRead(PIN_LOP);
-        lon = digitalRead(PIN_LON);
-        while(xQueueReceive(ecgQueue_h, &ecg_sample, 0)){ // Process ECG sample by sample
-            if(!lon && !lop){
-                myECG.update(ecg_sample);
-                if(myECG.ds_samp_ready){
-                    //Serial.printf("GETTING DS_SAMP NOW\n");
-                    myECG.ds_samp_ready = false;
-                    ecg_debug_json["ECG timestamp (ms)"] = (float)myECG.nsamp_ds*(float)(1/200.0f)*1000.0f;
-                    ecg_debug_json["ECG"] = (myECG.rpeak_state == UNSTABLE || myECG.rpeak_state == WAKE) ? 0 : myECG.ds_sample;
-                    String ecg_data;
-                    serializeJson(ecg_debug_json, ecg_data);
-                    mqtt_client.publish("seambp/uah/debug_ecg", ecg_data.c_str());
-                    if(myECG.ecg_features_ready){
-                        myECG.ecg_features_ready = false;
-                        curr_ecg_ptime = myECG.ECG_Features.abs_peak_time;
-                        have_ecg_ptime = true;
-                        // CSV for ML: ECG,abs_peak_time,rr_interval_ms,heart_rate,hrv_ms,r_peak_amplitude,baseline_amplitude
-                        Serial.printf("ECG,%llu,%u,%d,%.1f,%u,%lld\n",
-                            myECG.ECG_Features.abs_peak_time,
-                            myECG.ECG_Features.rr_interval_ms,
-                            myECG.ECG_Features.heart_rate,
-                            myECG.ECG_Features.hrv_ms,
-                            myECG.ECG_Features.r_peak_amplitude,
-                            (long long)myECG.ECG_Features.baseline_amplitude);
-                    }
-                }
-            }
-        }
+    // Same payload as JSON for memory-overhead comparison (Arduino JSON vs nanopb)
+    JsonDocument json_doc;
+    json_doc["header"] = p->header;
+    JsonObject ecg_feat = json_doc["ecg_features"].to<JsonObject>();
+    ecg_feat["abs_peak_time"] = p->ecg_feature_packet.abs_peak_time;
+    ecg_feat["rr_interval_ms"] = p->ecg_feature_packet.rr_interval_ms;
+    ecg_feat["r_peak_amplitude"] = p->ecg_feature_packet.r_peak_amplitude;
+    ecg_feat["baseline_amplitude"] = (int64_t)p->ecg_feature_packet.baseline_amplitude;
+    ecg_feat["hrv_ms"] = p->ecg_feature_packet.hrv_ms;
+    ecg_feat["heart_rate_bpm"] = p->ecg_feature_packet.heart_rate_bpm;
+    for (int w = 0; w < 3; w++) {
+        const PPGFeatures* pf = (w == 0) ? &p->ppg_feature_packet_950 : (w == 1) ? &p->ppg_feature_packet_810 : &p->ppg_feature_packet_670;
+        const char* key = (w == 0) ? "ppg_features_950" : (w == 1) ? "ppg_features_810" : "ppg_features_670";
+        JsonObject po = json_doc[key].to<JsonObject>();
+        po["heart_rate_bpm"] = pf->heart_rate_bpm;
+        po["rr_interval_ms"] = pf->rr_interval_ms;
+        po["pulse_start_time"] = pf->pulse_start_time;
+        po["pulse_mid_time"] = pf->pulse_mid_time;
+        po["pulse_end_time"] = pf->pulse_end_time;
+        po["pulse_height"] = pf->pulse_height;
+        po["pulse_width_ms"] = pf->pulse_width_ms;
+        po["dne_time"] = pf->dne_time;
+        po["dns_time"] = pf->dns_time;
+    }
+    JsonArray ecg_wf = json_doc["ecg_wf"].to<JsonArray>();
+    JsonArray ppg_950_wf = json_doc["ppg_950_wf"].to<JsonArray>();
+    JsonArray ppg_810_wf = json_doc["ppg_810_wf"].to<JsonArray>();
+    JsonArray ppg_670_wf = json_doc["ppg_670_wf"].to<JsonArray>();
+    for (int i = 0; i < 200; i++) ecg_wf.add(p->ecg_transmit_buffer[i]);
+    for (int i = 0; i < 100; i++) {
+        ppg_950_wf.add(p->ppg_transmit_buffer_950[i]);
+        ppg_810_wf.add(p->ppg_transmit_buffer_810[i]);
+        ppg_670_wf.add(p->ppg_transmit_buffer_670[i]);
+    }
+    size_t json_serial_len = measureJson(json_doc);
 
-        // Handle PPG
-        while(xQueueReceive(ppgFrameQueue_h, &ppg_in_frame, 0)){
-            // Assemble JSON and send
-            // Current values in timeslot 0 for LPF output should be it
-            ppg_950.update((float)ppg_in_frame.wl_950_val);
-            ppg_810.update((float)ppg_in_frame.wl_810_val);
-            ppg_670.update((float)ppg_in_frame.wl_670_val);
-            ppg_debug_json["PPG timestamp (ms)"] = (float)nsamp_ppg*(1/100.0f)*1000.0f;
-            ppg_debug_json["950nm"] = ppg_950.filteredSample[0];
-            ppg_debug_json["810nm"] = ppg_810.filteredSample[0];
-            ppg_debug_json["670nm"] = ppg_670.filteredSample[0];
-            String d_data;
-            serializeJson(ppg_debug_json, d_data);
-            //Serial.printf("Sending PPG Frame to MQTT\n");
-            mqtt_client.publish("seambp/uah/debug_ppg", d_data.c_str());
-        }
 
-        // Handle PPG features - per wavelength when features are ready (heartbeat completed)
-        // CSV for ML: PPG_<wl>,pulse_midt,ppg_hr,ppg_rr_int,pulse_st,pulse_midt,pulse_endt,pulse_height,pulse_width,ptt,pat
-        // PTT/PAT = -1 when no valid ECG reference
-        if (ppg_950.features_ready){
-            int64_t ptt950 = -1, pat950 = -1;
-            if (have_ecg_ptime && ppg_950.currentFeatures.pulse_midt >= curr_ecg_ptime) {
-                int64_t ptt = (int64_t)ppg_950.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
-                if (ptt <= 450) { ptt950 = ptt; pat950 = (int64_t)ppg_950.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
-            }
-            ppg_950.features_ready = false;
-            Serial.printf("PPG_950,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.ppg_hr,
-                ppg_950.currentFeatures.ppg_rr_int, ppg_950.currentFeatures.pulse_st,
-                ppg_950.currentFeatures.pulse_midt, ppg_950.currentFeatures.pulse_endt,
-                ppg_950.currentFeatures.pulse_height, ppg_950.currentFeatures.pulse_width,
-                (long long)ptt950, (long long)pat950);
-        }
-        if (ppg_810.features_ready){
-            int64_t ptt810 = -1, pat810 = -1;
-            if (have_ecg_ptime && ppg_810.currentFeatures.pulse_midt >= curr_ecg_ptime) {
-                int64_t ptt = (int64_t)ppg_810.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
-                if (ptt <= 450) { ptt810 = ptt; pat810 = (int64_t)ppg_810.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
-            }
-            ppg_810.features_ready = false;
-            Serial.printf("PPG_810,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.ppg_hr,
-                ppg_810.currentFeatures.ppg_rr_int, ppg_810.currentFeatures.pulse_st,
-                ppg_810.currentFeatures.pulse_midt, ppg_810.currentFeatures.pulse_endt,
-                ppg_810.currentFeatures.pulse_height, ppg_810.currentFeatures.pulse_width,
-                (long long)ptt810, (long long)pat810);
-        }
-        if (ppg_670.features_ready){
-            int64_t ptt670 = -1, pat670 = -1;
-            if (have_ecg_ptime && ppg_670.currentFeatures.pulse_midt >= curr_ecg_ptime) {
-                int64_t ptt = (int64_t)ppg_670.currentFeatures.pulse_midt - (int64_t)curr_ecg_ptime;
-                if (ptt <= 450) { ptt670 = ptt; pat670 = (int64_t)ppg_670.currentFeatures.pulse_st - (int64_t)curr_ecg_ptime; }
-            }
-            ppg_670.features_ready = false;
-            Serial.printf("PPG_670,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.ppg_hr,
-                ppg_670.currentFeatures.ppg_rr_int, ppg_670.currentFeatures.pulse_st,
-                ppg_670.currentFeatures.pulse_midt, ppg_670.currentFeatures.pulse_endt,
-                ppg_670.currentFeatures.pulse_height, ppg_670.currentFeatures.pulse_width,
-                (long long)ptt670, (long long)pat670);
-        }
-        
-        //Serial.printf("Total time for task: %d\n", millis() - start_time);
-        vTaskDelay(pdMS_TO_TICKS(10));
 
+
+
+    if(!status){
+        Serial.printf("TRANSMIT TASK: Error encoding protobuf\n");
+        return;
+    } else {
+        Serial.printf("TRANSMIT TASK: Encoded Protobuf, bytes written: %d\n", pb_stream.bytes_written);
+    }
+    Serial.printf("TRANSMIT TASK: Protobuf %u bytes, JSON %u bytes (JSON overhead +%u, doc mem %u)\n",
+                  (unsigned)pb_stream.bytes_written, (unsigned)json_serial_len,
+                  (unsigned)(json_serial_len - pb_stream.bytes_written), (unsigned)json_doc.memoryUsage());
+    mqtt_client.publish("seambp/uah/seampacket", byte_stream, pb_stream.bytes_written);
+}
+
+void wifi_event_handler(WiFiEvent_t event){
+    // Asynchronous callback for when particular WiFi events occur
+
+    switch(event){
+        case ARDUINO_EVENT_WIFI_STA_CONNECTED:
+            // Serial.printf("WIFI CALLBACK: Device connected to network ->");
+            // Serial.println(ssid);
+        break;
+
+        case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+            Serial.printf("WIFI CALLBACK: Connected, device got IP ->");
+            Serial.println(WiFi.localIP());
+            #if DEBUG != 1
+                xTaskNotifyGive(transmitTask_h); // Notify transmit task that WiFi is up and running
+            #endif
+            
+        break;
+
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            Serial.printf("WIFI CALLBACK: Device disconnected from network ->");
+            Serial.println(ssid);
+            //Serial.println("Clearing DATA_TRANSMIT_BIT event bit");
+            xEventGroupClearBits(sysEvent_h, DATA_TRANSMIT_BIT);
+        break;
     }
 }
 
@@ -726,10 +868,10 @@ void gpio_init(){
     // MAX86174A
     // I2C pins initialized in driver
     // Interrupt pin here
-    pinMode(A2, INPUT_PULLUP); // A2 (16) INTB pin, used for frame ready
+    pinMode(PIN_PPG_RDY, INPUT_PULLUP); // A2 (16) INTB pin, used for frame ready
     // ADS1219
     
-    pinMode(PIN_RDY, INPUT_PULLUP); // (13) Ready pin (attached to interrupt for acquisition)
+    pinMode(PIN_ECG_RDY, INPUT_PULLUP); // (13) Ready pin (attached to interrupt for acquisition)
 
     // AD8232
     #if SLEEP
@@ -796,36 +938,36 @@ void conn_maintain(){
 
 void time_sync(){
 	// Synchronize time
-	Serial.print("HOUSEKEEPING: Getting local time from server...");
+	Serial.print("TRANSMIT TASK: Getting local time from server...");
 	
 	struct tm time_info;
 	// 10 retries to get local time from server
 	for(int i=0; i<10; i++){
 		if(getLocalTime(&time_info)){
-			// Serial.print("SETUP: Synced!\n");
+			Serial.print("TRANSMIT TASK: Synced!\n");
 			return;
 		} else {
 			vTaskDelay(pdMS_TO_TICKS(200));
-			// Serial.print(".");
+			Serial.print(".");
 		}
 	}
-	// Serial.printf("HOUSEKEEPING: ERROR -> Failed to sync time\n");
+	Serial.printf("TRANSMIT TASK: ERROR -> Failed to sync time\n");
 }
 
 void ecg_wakeup(){
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
-    attachInterrupt(digitalPinToInterrupt(PIN_RDY), ecgRdyISR, FALLING); // Attach interrupt again
     myECG.ads1219.startSync(); // Wake up ADS1219 and start conversions
-    // Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
+    Serial.printf("PROCESSING: Powering up ADS1219's conversions\n");
 }
 
 void ecg_sleep(){
+    myECG.prev_rpeak_state = myECG.rpeak_state;
+    myECG.rpeak_state = WAKE;
     xSemaphoreTake(i2c_lock, portMAX_DELAY); // BLOCK - wait for i2c bus to be available
     myECG.ads1219.powerDown();
-    //detachInterrupt(digitalPinToInterrupt(PIN_RDY)); // Detach RDY interrupt
-    // Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
     xSemaphoreGive(i2c_lock);
+    Serial.printf("PROCESSING: Powering down ADS1219's conversions\n");
 }
 
 

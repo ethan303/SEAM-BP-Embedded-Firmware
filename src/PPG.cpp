@@ -66,7 +66,7 @@ PPG::PPG(const char* name) : label(name) {
     procState = INIT_PPG;
     if(strcmp(name, "670nm") == 0){
         // Need to adjust threshold for 670 (less)
-        PPG_DER_THRESHOLD = -50;
+        PPG_DER_THRESHOLD = -80;
         // Serial.printf("[670nm] - Changing PPG derivative threshold to 50");
     }
     
@@ -238,17 +238,16 @@ void PPG::detectPeak() {
                         
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
-                        features_ready = true;
+                        //features_ready = true;
+                        if (rr_timestamp > 0) {
+                            Serial.printf("PROCESSING: [%s] PPG Peak -> BPM(ts): %.2f\n",
+                                label, 60000.0f / (float)rr_timestamp);
+                        }
                     }
                         //     #if DEBUG == 1
                         //   // Serial.printf("[DEBUG][%s] Pulse Start at sample %d, Time: %llu ms\n", label, startIndex, pulseStartTime);
                         //   // Serial.printf("[DEBUG][%s] Pulse Mid   at sample %d, Time: %llu ms\n", label, indMaxDiff, currentPulseMidTime);
-                        //     if (rr_timestamp > 0) {
-                        //        Serial.printf("[%s] RR (timestamp): %llu ms | RR (samples): %u samp = %llu ms | BPM(ts): %.2f | BPM(samp): %.2f\n",
-                        //            label, rr_timestamp, rr_samples, rr_from_samples,
-                        //            60000.0f / (float)rr_timestamp,
-                        //            60000.0f / (float)rr_from_samples);
-                        //     }
+                        
                         //     #endif
                         
                    

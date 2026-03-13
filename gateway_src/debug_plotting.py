@@ -312,7 +312,7 @@ class MqttThread(QThread):
 
     def __init__(self):
         super().__init__()
-        self.broker = "10.86.24.213"
+        self.broker = "192.168.30.122"
         self.port = 1883
         self.client = mqtt.Client()
         self.client.on_connect = self.on_connect

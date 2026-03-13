@@ -13,12 +13,12 @@ class ECG {
 public:
 
 struct ecg_features {
+  uint64_t abs_peak_time;
   uint32_t rr_interval_ms;
   uint32_t r_peak_amplitude;
   int64_t baseline_amplitude;
-  int32_t heart_rate;
   float hrv_ms = 0;
-  uint64_t abs_peak_time;
+  int32_t heart_rate_bpm;
 };
 
 
@@ -30,18 +30,9 @@ struct ecg_features {
     bool ecg_debug_ready;
     bool ecg_features_ready;
 
-
-
-    // FIFO Variables & Functions
-    volatile uint32_t fifo_size = 0;
-    int32_t ecg_fifo[ECG_LEN];
-    volatile int32_t fifo_head = 0;
-    volatile int32_t fifo_tail = 0;
-    void pushSample(int32_t);
-    bool getSample(int32_t&);
-
-    bool feature_ready = false; // Signals to main code task to send data struct to RTOS queue
     struct ecg_features ECG_Features;
+
+    uint32_t transmit_buffer[200]; // Buffer for transmission after peak detection
 
     bool ds_samp_ready = false;
     int32_t ds_sample;
@@ -49,10 +40,11 @@ struct ecg_features {
 
     int32_t raw_sample = 0;
 
-    // Driver object
+    // Driver object for ADC
     SfeADS1219ArdI2C ads1219;
 
     ble_packet ecg_ble_packet;
+    
 
     // State machine enums
     rpeak_state_t prev_rpeak_state;
@@ -70,11 +62,14 @@ private:
   void extract_features(uint16_t rr_int, uint32_t offset);
   void update_hrv(int32_t rr); // input is rr in ms
   void update_baseline(); // update the baseline in 50 sample windows for motion artifact detection
+  void get_transmission_window();
 
 
 // Sampling/timing
 
   volatile uint64_t nsamp = 0;
+  uint16_t nsamp_target = 0;
+  bool window_wait = false;
 
   const uint16_t fs = 1000; // Sampling frequency in Hz (1000)
   const uint16_t fsInterval = 1000 / fs; // Sampling interval in ms

@@ -8,9 +8,7 @@ extern bool ble_connected;
 extern QueueHandle_t bleQueue_h;
 
 
-ECG::ECG() {
-    
-}
+ECG::ECG() {}
 
 void ECG::begin() {
     // Initialize ADS1219 module
@@ -24,9 +22,9 @@ void ECG::begin() {
     #endif
     
     if(!status){
-        // Serial.printf("Failed to start ADS1219\n");
+        Serial.printf("SETUP: Failed to start ADS1219\n");
     } else {
-        // Serial.printf("Successfully started ADS1219\n");
+        Serial.printf("SETUP: Successfully started ADS1219\n");
     }
 }
 
@@ -45,7 +43,13 @@ void ECG::update(int32_t incoming_sample) {
         if(nsamp_ds >= FS_L){ // Only run peak detector after 1s to let filters settle
             detect_rpeak();
             update_baseline();
-        }  
+            if(window_wait && nsamp_ds == nsamp_target){
+                window_wait = false;
+                get_transmission_window(); // Populate transmission buffer with data!
+                ecg_features_ready = true;
+            }
+        }
+
     }
 }
 
@@ -130,10 +134,10 @@ int32_t ECG::detect_rpeak() {
 
     // Periodic state report every 200 samples (~1 second at 200 Hz)
     if (nsamp_ds % 200 == 0) {
-        // const char* stateStr = (rpeak_state == INIT) ? "INIT" :
-        //                        (rpeak_state == LEARNING) ? "LEARNING" :
-        //                        (rpeak_state == SEARCH_PEAK) ? "SEARCH_PEAK" :
-        //                        (rpeak_state == WAKE) ? "WAKE" : "UNSTABLE";
+        const char* stateStr = (rpeak_state == INIT) ? "INIT" :
+                               (rpeak_state == LEARNING) ? "LEARNING" :
+                               (rpeak_state == SEARCH_PEAK) ? "SEARCH_PEAK" :
+                               (rpeak_state == WAKE) ? "WAKE" : "UNSTABLE";
         // Serial.printf("[ECG DEBUG] State: %s | nsamp_ds=%lu | z[0]=%d | spkf=%d | npkf=%d | peakf=%d\n",
         //               stateStr, nsamp_ds, rp_z[0], spkf, npkf, peakf);
     }
@@ -157,6 +161,7 @@ int32_t ECG::detect_rpeak() {
                 // Serial.printf("[ECG DEBUG] INIT -> LEARNING | maxSamp=%d | avgSamp=%lld | initThreshold=%d\n",
                 //               rp_max_sample, rp_avg_sample, rp_initial_threshold);
                 #endif
+                Serial.printf("PROCESSING: [ECG] - Learning...\n");
             }
         break;
 
@@ -230,6 +235,7 @@ int32_t ECG::detect_rpeak() {
                 //               rp_num_init_peaks, rp_num_false_peaks, spkf, npkf, peakf);
                 // Serial.printf("[ECG DEBUG]   rr_low=%lu | rr_high=%lu | rr_missed=%lu\n", rr_low, rr_high, rr_missed);
                 #endif
+                Serial.printf("PROCESSING: [ECG] - Learning complete. Searching for peaks...\n");
             }
         break;
         
@@ -443,6 +449,7 @@ int32_t ECG::detect_rpeak() {
                 }
             }
             if(good_diff_count == 5){
+                //Serial.printf("Baseline stable, previous rpeak state: %d\n", prev_rpeak_state);
                 rpeak_state = prev_rpeak_state;
                 if(bad_rr){
                     bad_rr = false;
@@ -458,38 +465,49 @@ int32_t ECG::detect_rpeak() {
                     rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     skip_first_peak = true;
+                    Serial.printf("PROCESSING: [ECG] Baseline stable! Returning to SEARCH_PEAK state\n");
                 }
                 rp_max_candidate = -99999;
                 rp_max_candidate_time = 0;
-                // Serial.printf("UNSTABLE -> SEARCH_PEAK: Baseline stable! Returning to previous state\n");
+                
             } else {
                 rpeak_state = UNSTABLE;
             }
         break;
 
         case WAKE:
-            /*  WAKE STATE
-                State is entered when user touches the bottle after a sleep period, need to wait for baseline
-                to stabilitize before we can start detecting peaks
+            /* WAKE State:
+                We were put here when the user touches the device in between sleeping. Need to reinitialize
+                peak thresholds and windows
             */
-            wake_good_count = 0;
-            for(int i = 0; i < 5; i++){
-                if(abs(bl_diff_history[i]) < BASELINE_UNSTABLE_THRESH_ECG){
-                    wake_good_count++;
-                }
+            // Won't get interrupted by baseline instability, so we can just reset everything
+            rpeak_state = INIT;
+            nsamp_ds = 0;
+            rp_max_sample = 0;
+            rp_avg_sample = 0;
+            rp_initial_threshold = 0;
+            rp_num_init_peaks = 0;
+            rp_num_false_peaks = 0;
+            rp_noise_estimate = 0;
+            spkf = 0;
+            npkf = 0;
+            peakf = 0;
+            rp_max_candidate = -99999;
+            rp_max_candidate_time = 0;
+            bad_rr = false;
+            skip_first_peak = true;
+            for(int i = 0; i < RP_LENGTH; i++){
+                rp_buf[i].peak_val = 0;
+                rp_buf[i].peak_time = 0;
+                rr_ints[i] = 0;
             }
-            if(wake_good_count == 5){
-                rpeak_state = SEARCH_PEAK;
-                skip_first_peak = true;
-                rp_max_candidate = -99999;
-                rp_max_candidate_time = 0;
-                // After touch, don't use rr_ints for first window (stale); use nominal 1 s so windows aren't corrupted
-                uint32_t avg_rr = (uint32_t)FS_L;
-                rr_low   = nsamp_ds + (uint32_t)(0.7f * avg_rr);
-                rr_high  = nsamp_ds + (uint32_t)(1.3f * avg_rr);
-                rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
-                // Serial.printf("WAKE -> SEARCH_PEAK (baseline stable, rr_low=%lu rr_high=%lu)\n", rr_low, rr_high);
-            }
+            rr_low = rr_high = rr_missed = 0;
+            RR_int = 0;
+            nsamp_target = 0;
+            window_wait = false;
+            n_baseline = 0;
+            sum_baseline = 0;
+            Serial.printf("PROCESSING: [ECG] Woke up from sleep, resetting state machine\n");
         break;
     }
     return 0;
@@ -508,9 +526,9 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     ECG_Features.abs_peak_time = (millis() - true_peak_index*(1/200.0f)*1000);
     ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
     if(ECG_Features.rr_interval_ms == 0){
-        ECG_Features.heart_rate = 0; // Clamp to 0 to avoid potential div by 0
+        ECG_Features.heart_rate_bpm = 0; // Clamp to 0 to avoid potential div by 0
     } else {
-        ECG_Features.heart_rate  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
+        ECG_Features.heart_rate_bpm  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
     }
     int32_t backup_n = 20; // 100ms anchor, then average next 10 samples for baseline value
     int32_t start_idx = true_peak_index+backup_n;
@@ -522,19 +540,31 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     ECG_Features.r_peak_amplitude = rp_x[true_peak_index] - ECG_Features.baseline_amplitude;
     update_hrv(ECG_Features.rr_interval_ms); // Input is rr_int in ms
 
-    // Serial.printf("ECG Peak\n");
+    Serial.printf("PROCESSING: [ECG] - Peak found! BPM: %d\n", ECG_Features.heart_rate_bpm);
+    //Serial.printf("PROCESSING: [ECG] true_peak_index: %d\n", true_peak_index);
     // Serial.printf("RR Interval (ms): %d\n", ECG_Features.rr_interval_ms);
     // Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
     // Serial.printf("Baseline Amplitude: %d\n", ECG_Features.baseline_amplitude);
     // Serial.printf("Heart Rate (bpm): %d\n", ECG_Features.heart_rate);
     // Serial.printf("Heart Rate Variability (ms): %.1f\n", ECG_Features.hrv_ms);
-    ecg_features_ready = true;
+    
+    // Need to wait a bit until true peak index is atleast 100 samples to get half a second before (full window 1s)
+    // This is primarily for missed case.
+    if(true_peak_index > 100){
+        get_transmission_window(); // populates window for transmission
+        ecg_features_ready = true;
+    } else {
+        //Serial.printf("PROCESSING: [ECG] Not enough samples to get window now, waiting...\n");
+        nsamp_target = nsamp_ds + (100 - true_peak_index); // Sample count that we are ready?
+        window_wait = true;
+    }
+    
 
     // ALL FEATURES EXTRACTED
     // Send over BLE beacon (given that BLE task awake)
     // Form BLE data packet
     ecg_ble_packet.packet_type = BLE_ECG;
-    ecg_ble_packet.hr = ECG_Features.heart_rate;
+    ecg_ble_packet.hr = ECG_Features.heart_rate_bpm;
     ecg_ble_packet.hrv = ECG_Features.hrv_ms;
     xQueueSend(bleQueue_h, &ecg_ble_packet, 0); // Send to BLE task to transmit
 }
@@ -574,25 +604,9 @@ void ECG::update_hrv(int32_t rr_int_ms){
     
 }
 
-bool ECG::getSample(int32_t& sample){
-    if(fifo_size == 0){
-		return false; // No more samples to pop
-	} else {
-		// Some samples are left to be read
-		sample = ecg_fifo[fifo_head];
-		fifo_head = (fifo_head + 1) % ECG_LEN;
-		fifo_size--;
-		return true;
-	}
-}
-
-void ECG::pushSample(int32_t sample){
-    // Puts sample into fifo
-	if(fifo_size != ECG_LEN){ 
-		fifo_size++;
-	} else {
-		fifo_head = (fifo_head + 1) % ECG_LEN; // Full, but circular, so keep overwriting and keep size same
-	}
-	ecg_fifo[fifo_tail] = sample;
-	fifo_tail = (fifo_tail + 1) % ECG_LEN;
+void ECG::get_transmission_window(){
+    // Precondition: We've waited long enough to get full window...
+    for(int i = 0; i < 200; i++){
+        transmit_buffer[i] = rp_x[199-i]; // iffy, check that this is right, I believe it's backwards
+    }
 }

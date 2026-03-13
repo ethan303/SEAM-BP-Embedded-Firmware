@@ -8,12 +8,16 @@ message SeamPacketList {
     repeated SeamPacket packets = 1;
 }
 
-message SeamPacket { // Total Packet Size: 1.3 kB (4 + 32 + 68 + 800 + 400) bytes
+message SeamPacket { // Total Packet Size: 
     uint32 header = 1;  // 4 bytes total
     ECGFeatures ecg_feature_packet = 2; // 32 bytes total
-    PPGFeatures ppg_feature_packet = 3; // 68 bytes total
-    repeated uint32 ecg_transmit_buffer = 4; // 2s: 800 bytes total (200Hz ECG)
-    repeated uint32 ppg_transmit_buffer = 5; // 2s: 400 bytes total (100Hz PPG)
+    PPGFeatures ppg_feature_packet_950 = 3; // 68 bytes total
+    PPGFeatures ppg_feature_packet_810 = 4; // 68 bytes total
+    PPGFeatures ppg_feature_packet_670 = 5; // 68 bytes total
+    repeated fixed32 ecg_transmit_buffer = 6 [packed=true];     // 1s: 800 bytes total (200Hz ECG)
+    repeated fixed32 ppg_transmit_buffer_950 = 7 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    repeated fixed32 ppg_transmit_buffer_810 = 8 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    repeated fixed32 ppg_transmit_buffer_670 = 9 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
 }
 
 message ECGFeatures { // 32 bytes total

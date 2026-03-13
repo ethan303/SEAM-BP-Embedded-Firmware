@@ -45,6 +45,8 @@ public:
     float lp_history[NBMAX];
     float filteredSample[NBMAX];
     float filtDerivative[NA];
+
+    uint32_t transmit_buffer[100]; // 1 second buffer for transmission
     
     // Initialization
     static void begin();                    // initialize the PPG module

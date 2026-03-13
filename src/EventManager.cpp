@@ -8,6 +8,7 @@ extern TaskHandle_t transmitTask_h;
 extern TaskHandle_t ecgcAcqTask_h;
 extern TaskHandle_t housekeepTask_h;
 extern EventGroupHandle_t sysEvent_h;
+extern EventGroupHandle_t wifiEvent_h;
 extern QueueHandle_t connWork_h;
 
 
@@ -92,7 +93,7 @@ int64_t EventManager::get_time_until_next_event(){
 }
 
 void EventManager::data_transmit(){ // -> Callback
-    xEventGroupSetBits(sysEvent_h, DATA_TRANSMIT_BIT); // Set bit to 1 to signal to task manager that it's running
+    xEventGroupSetBits(wifiEvent_h, WIFI_DATA_TRANSMISSION_BIT); // We want to transmit here right?
     xTaskNotifyGive(transmitTask_h);
 }
 

@@ -1,14 +1,14 @@
 import numpy as np
 import pyqtgraph as pg
 from PyQt5.QtWidgets import QMainWindow, QVBoxLayout, QWidget, QLabel
-from PyQt5.QtCore import pyqtSlot
+from PyQt5.QtCore import pyqtSlot, pyqtSignal, QThread
 import sys
 import asyncio
 import aiomqtt
 import json
 
 from gateway_config import (
-    WINDOW_SIZE,
+    BROKER, PORT, WINDOW_SIZE,
     TOPIC_ECG_WF, TOPIC_PPG_WF,
     TOPIC_ECG_FEATURES, TOPIC_PPG_FEATURES,
 )

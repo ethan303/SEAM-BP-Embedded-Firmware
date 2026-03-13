@@ -312,7 +312,7 @@ uint16_t MAX86174::check() {
         if (tempTag != MAX86174_TAG_MARK_INVALID){
             samples.push_back(current_sample);
         } else {
-            Serial.printf("TAG MARK INVALID");
+            //Serial.printf("TAG MARK INVALID");
         }
         
 
