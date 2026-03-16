@@ -2,15 +2,13 @@ import sys
 import asyncio
 import json
 import aiomqtt
-import requests
 import protobufs.seambp_pb2 as seambp_pb
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QThread, pyqtSignal
 from google.protobuf import json_format # for dictionary conversion
 from gateway_plotting import GatewayPlottingWindow
-from pynput import keyboard
 
-BROKER = "192.168.30.122"
+BROKER = "10.86.24.213"
 PORT = 1883
 WINDOW_SIZE = 1600
 
@@ -20,7 +18,8 @@ TOPIC_DEBUG_ECG = "seambp/uah/debug_ecg"
 TOPIC_DEBUG_PPG = "seambp/uah/debug_ppg"
 TOPIC_ECG_FEATURES = "seambp/uah/ecg_features"
 TOPIC_PPG_FEATURES = "seambp/uah/ppg_features"
-TOPIC_SEAMPACKET = "seambp/uah/seampacket"
+TOPIC_SEAM_WF = "seambp/uah/seam_waveforms"
+TOPIC_SEAM_FEATURES = "seambp/uah/seam_features"
 
 DEBUG = None
 ml_endpoint = "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp"
@@ -59,24 +58,44 @@ class AsyncMqttQThread(QThread):
     async def _mqtt_loop(self):
         print("MQTT THREAD: Connecting to broker...")
         async with aiomqtt.Client(hostname=self.broker, port=self.port) as client:
-            await client.subscribe(TOPIC_SEAMPACKET)
-            print("MQTT THREAD: Connected to broker and subcribed to SeamPacket topic!")
+            await client.subscribe(TOPIC_SEAM_WF)
+            await client.subscribe(TOPIC_SEAM_FEATURES)
+            print("MQTT THREAD: Connected to broker and subcribed to seam_waveforms and seam_features topics!")
             async for message in client.messages:
                 self._handle_message(message)
 
     def _handle_message(self, message):
-        packet = seambp_pb.SeamPacket()
-        print("MQTT THREAD: Received SEAMPacket, decoding...")
-        try:
-            packet.ParseFromString(message.payload)
-        except Exception as e:
-            print("MQTT THREAD: Error parsing protobuf message")
-        packet_dict = json_format.MessageToDict(packet)
-        if DEBUG == 1: # Only send to UI window if we are in a debug build
-            self.data_signal.emit(packet_dict)
-        else:
-            print("MQTT THREAD: Saving SeamPacket for transmission with endpoints...")
-            self._endpoint_send()
+        if message.topic == TOPIC_SEAM_WF:
+            print("MQTT THREAD: Received SeamWaveformPacket, decoding...")
+            packet = seambp_pb.SeamWaveformPacket()
+            try:
+                packet.ParseFromString(message.payload)
+            except Exception as e:
+                print("MQTT THREAD: Error parsing waveform protobuf message")
+            packet_dict = json_format.MessageToDict(packet)
+            print(packet_dict)
+            if DEBUG == 1: # Only send to UI window if we are in a debug build
+                #self.data_signal.emit(packet_dict)
+                pass
+            else:
+                print("MQTT THREAD: Saving SeamWaveformPacket for transmission with endpoints...")
+                self._endpoint_send()
+
+
+        if message.topic == TOPIC_SEAM_FEATURES:
+            print("MQTT THREAD: Received  SeamFeaturesPacket, decoding...")
+            packet = seambp_pb.SeamFeaturesPacket()
+            try:
+                packet.ParseFromString(message.payload)
+            except Exception as e:
+                print("MQTT THREAD: Error parsing feature protobuf message")
+            packet_dict = json_format.MessageToDict(packet)
+            print(packet_dict)
+            if DEBUG == 1: # Only send to UI window if we are in a debug build
+                pass # We are not plotting features in the debug window, so we do not need to emit this data to the window
+            else:
+                print("MQTT THREAD: Saving SeamFeaturePacket for transmission with endpoints...")
+        
 
     def _endpoint_send():
         ''' Assembles into endpoint data json for transmission

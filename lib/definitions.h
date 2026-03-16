@@ -22,11 +22,11 @@
 #define PIN_PPG_RDY A2
 
 // WiFi Credentials:
-#define ssid "Casa de Willis"
-#define password ""
+#define ssid "Student5"
+#define password "Go Chargers!"
 
 // MQTT Credentials:
-#define broker_id "192.168.30.122"
+#define broker_id "10.86.24.213"
 #define broker_port 1883
 
 /* Event group bits for event tasks */
@@ -46,10 +46,10 @@
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor
-#define FS_L 200  // Downsampled for R-Peak and ML
+#define FS_L 250  // Downsampled for R-Peak and ML
 
 #define HRV_WIN 20
-#define RAW_WINDOW_SIZE 400 // 2s at 200Hz (raw buf size x)
+#define RAW_WINDOW_SIZE 250 // 1s at 250Hz (raw buf size x)
 #define BASELINE_WINDOW_ECG 50  // window size for baseline (mean), non-circular
 // ------------------------------------------------------------
 

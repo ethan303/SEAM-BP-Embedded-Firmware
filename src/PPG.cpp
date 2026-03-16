@@ -74,6 +74,9 @@ PPG::PPG(const char* name) : label(name) {
 
 void PPG::lpFilter(float input){
     // Shift history buffer (raw input samples)
+    for(int i = 99; i > 0; i--){ // shift transmit buffer
+        transmit_buffer[i] = transmit_buffer[i - 1];
+    }
     for (int i = NB - 1; i > 0; i--) {
         lp_history[i] = lp_history[i - 1];
         filteredSample[i] = filteredSample[i - 1];
@@ -86,6 +89,8 @@ void PPG::lpFilter(float input){
         sum += B[i] * lp_history[i];
     }
     filteredSample[0] = sum;
+
+    transmit_buffer[0] = filteredSample[0];
 }
 
 void PPG::update_baseline(){
@@ -162,7 +167,7 @@ void PPG::detectPeak() {
                 pulseEndValues[numPulseEnds % MAX_ZERO_CROSSINGS] = filteredSample[0];
                 if (numPulseEnds < MAX_ZERO_CROSSINGS) numPulseEnds++;
 
-                currentFeatures.pulse_endt = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                pulse_endt = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
                 heartbeat = false;
                 pulse_completed = true;
                 csvEvent = "PEAK_END";
@@ -214,14 +219,14 @@ void PPG::detectPeak() {
                         if (numPulseStarts < MAX_ZERO_CROSSINGS) numPulseStarts++;
 
                         uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-                        currentFeatures.pulse_st = pulseStartTime;
+                        pulse_st = pulseStartTime;
 
                         uint64_t rr_timestamp = 0;
                         uint32_t rr_samples = 0;
                         if (lastPulseStartTime != 0) {
-                            rr_timestamp = currentFeatures.pulse_st - lastPulseStartTime;
+                            rr_timestamp = pulse_st - lastPulseStartTime;
                             rr_samples = startIndex - lastPulseStartIndex;
-                            currentFeatures.ppg_rr_int = rr_timestamp;
+                            ppg_rr_int = rr_timestamp;
                         }
 
                         lastPulseStartTime = pulseStartTime;
@@ -234,7 +239,7 @@ void PPG::detectPeak() {
                             csvBuf[startIndex % CSV_BUF_SIZE].startFlag = 100000;
 
                         int32_t samplesAgoMid = numSamp - indMaxDiff;
-                        currentFeatures.pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
                         
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
@@ -276,20 +281,20 @@ void PPG::detectPeak() {
     } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
         // Calculate pulse width from start to end
-        currentFeatures.pulse_width = (currentFeatures.pulse_endt - currentFeatures.pulse_st);
+        currentFeatures.pulse_width_ms = (pulse_endt - pulse_st);
         currentFeatures.pulse_height = (int64_t)(pulseStartVal);
-        currentFeatures.ppg_hr = (currentFeatures.ppg_rr_int > 0)
-            ? (int32_t)(60000ULL / currentFeatures.ppg_rr_int) : 0;
+        ppg_hr = (ppg_rr_int > 0)
+            ? (int32_t)(60000ULL / ppg_rr_int) : 0;
        // Serial.printf("Pulse height: %llu\n", currentFeatures.pulse_height);
         
         // save features to feature buffers:
         uint8_t index = featureWriteIndex % MAX_FEATURE_BUFFER;
-        pulseWidths[index] = currentFeatures.pulse_width;
-        pulseStartIndices[index] = currentFeatures.pulse_st;
+        pulseWidths[index] = currentFeatures.pulse_width_ms;
+        pulseStartIndices[index] = pulse_st;
         pulseStartValues[index] = currentFeatures.pulse_height;
-        pulseEndIndices[index] = currentFeatures.pulse_endt;
-        pulseMid[index] = currentFeatures.pulse_midt;
-        rrIntervals[index] = currentFeatures.ppg_rr_int;
+        pulseEndIndices[index] = pulse_endt;
+        pulseMid[index] = pulse_midt;
+        rrIntervals[index] = ppg_rr_int;
 
         featureWriteIndex = (featureWriteIndex + 1 ) % MAX_FEATURE_BUFFER;
         if (numFeatures < MAX_FEATURE_BUFFER) {

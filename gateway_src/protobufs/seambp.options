@@ -1,15 +1,16 @@
 # Defines the static memory size for the ESP32S3 using nanopb
 
-SeamPacketList max_count:20 # Should be about 65kB usage with 50
+SeamFeaturePacket max_count:100 # Store 100 heartbeats worth of features offline on the controller (~4.8kB)
+SeamWaveformPacket max_count:50 # Store 50 heartbeats worth of waveform data offline on the controller RAM (~110kB)
 
 
 # Limits for waveform packets (might change this depending on heart rate?)
-SeamPacket.ecg_transmit_buffer max_count:200
-SeamPacket.ppg_transmit_buffer_950 max_count:100
-SeamPacket.ppg_transmit_buffer_810 max_count:100
-SeamPacket.ppg_transmit_buffer_670 max_count:100
+SeamWaveformPacket.ecg_transmit_buffer max_count:250
+SeamWaveformPacket.ppg_transmit_buffer_950 max_count:100
+SeamWaveformPacket.ppg_transmit_buffer_810 max_count:100
+SeamWaveformPacket.ppg_transmit_buffer_670 max_count:100
 
-SeamPacket.ecg_transmit_buffer fixed_count:true
-SeamPacket.ppg_transmit_buffer_950 fixed_count:true
-SeamPacket.ppg_transmit_buffer_810 fixed_count:true
-SeamPacket.ppg_transmit_buffer_670 fixed_count:true
+SeamWaveformPacket.ecg_transmit_buffer fixed_count:true
+SeamWaveformPacket.ppg_transmit_buffer_950 fixed_count:true
+SeamWaveformPacket.ppg_transmit_buffer_810 fixed_count:true
+SeamWaveformPacket.ppg_transmit_buffer_670 fixed_count:true
