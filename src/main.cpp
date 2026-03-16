@@ -124,7 +124,7 @@ struct ppg_frame {
 };
 
 SeamFeaturePacket feature_packets[100];
-SeamWaveformPacket waveform_packets[50];
+SeamWaveformPacket waveform_packets[20];
 
 Adafruit_MAX17048 battery_monitor;
 
@@ -214,15 +214,18 @@ void setup(){
     FreeFeaturePacketQ_h = xQueueCreate(100, sizeof(uint8_t));  // Transmit -> Processing
     FreeWaveformPacketQ_h = xQueueCreate(50, sizeof(uint8_t));
     i2c_lock = xSemaphoreCreateMutex();
-    xTaskCreate(task_ecg_acquire, "ECGAcqTask", 4096, NULL, 19, &ecgAcqTask_h);
-    xTaskCreate(task_ppg_acquire, "PPGAcqTask", 4096, NULL, 18, &ppgAcqTask_h);
+    xTaskCreate(task_ecg_acquire, "ECGAcqTask", 2048, NULL, 19, &ecgAcqTask_h);
+    xTaskCreate(task_ppg_acquire, "PPGAcqTask", 2048, NULL, 18, &ppgAcqTask_h);
 
-    for(int i = 0; i < 20; i++){ // Prime the free queue so the processing task can take from it
+    for(int i = 0; i < 100; i++){ // Prime the free queue so the processing task can take from it
         feature_packets[i].has_ecg_feature_packet = true;
         feature_packets[i].has_ppg_feature_packet_950 = true;
         feature_packets[i].has_ppg_feature_packet_810 = true;
         feature_packets[i].has_ppg_feature_packet_670 = true;
         xQueueSend(FreeFeaturePacketQ_h, &i, 0);
+    }
+    for(int i = 0; i < 20; i++){
+        xQueueSend(FreeWaveformPacketQ_h, &i, 0);
     }
     
     // Encryption init
@@ -261,7 +264,7 @@ void setup(){
         xTaskCreatePinnedToCore(task_ble, "BLETask", 4096, NULL, 18, &bleTask_h, 0); // Pin to core 0
         xTaskCreatePinnedToCore(task_process, "ProcessingTask", 10240, NULL, 18, &procTask_h, 1);
         xTaskCreate(task_housekeeping, "HousekeepingTask", 4096, NULL, 7, &housekeepTask_h);
-        xTaskCreate(task_manager, "ManagerTask", 8192, NULL, 6, &managerTask_h); // Init manager last
+        xTaskCreate(task_manager, "ManagerTask", 4096, NULL, 6, &managerTask_h); // Init manager last
         attachInterrupt(digitalPinToInterrupt(PIN_LOP), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_LON), ecgWakeISR, FALLING);
         attachInterrupt(digitalPinToInterrupt(PIN_ECG_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
@@ -359,7 +362,7 @@ void task_process(void* param){
                 ppg_810.update(ppg_sample.wl_810_val);
                 ppg_950.update(ppg_sample.wl_950_val);
                 all_features_ready = (ppg_670.features_ready && ppg_810.features_ready && ppg_950.features_ready);
-                if (all_features_ready && have_ecg_peak && ((ppg_950.pulse_midt - curr_ecg_peak_time) < 500)) {
+                if (all_features_ready && have_ecg_peak && ((ppg_950.pulse_midt - curr_ecg_peak_time) < 700)) {
                     // All PPG features ready and ECG peak available; PTT window 0–500 ms for this heartbeat
                     Serial.printf("PROCESSING: All features ready, assembling packet and sending...\n");
                     ppg_950.features_ready = false;
@@ -367,7 +370,6 @@ void task_process(void* param){
                     ppg_670.features_ready = false;
                     ppg_950.currentFeatures.ptt = ppg_950.pulse_midt - curr_ecg_peak_time;
                     ppg_950.currentFeatures.pat = ppg_950.pulse_st - curr_ecg_peak_time;
-
                     if(xQueueReceive(FreeFeaturePacketQ_h, &idx, 0)){
                         // Get an index from the pool of free ones if available
                         memcpy(&feature_packets[idx].ecg_feature_packet, &myECG.ECG_Features, sizeof(myECG.ECG_Features));
@@ -381,15 +383,15 @@ void task_process(void* param){
                     }
                 }
             }
-
             if(myECG.wf_ready){ // PPG should be ready here as well. We could have some leftover samples but should be handled by next call
+                Serial.printf("PROCESSING: Sending waveform packet index to transmit task...\n");
                 myECG.wf_ready = false;
                 if(xQueueReceive(FreeWaveformPacketQ_h, &idx, 0)){
                     memcpy(&waveform_packets[idx].ecg_transmit_buffer, &myECG.rp_x, sizeof(myECG.rp_x));
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_950, &ppg_950.transmit_buffer, sizeof(ppg_950.transmit_buffer));
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_810, &ppg_810.transmit_buffer, sizeof(ppg_810.transmit_buffer));
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_670, &ppg_670.transmit_buffer, sizeof(ppg_670.transmit_buffer));
-                    xQueueSend(FreeWaveformPacketQ_h, &idx, 0);
+                    xQueueSend(ReadyWaveformPacketQ_h, &idx, 0); // Send to ready to send queue
                 } else {
                     // Empty, so no free waveform packets left in memory, probably offline and overflowed
                     // TODO: Implement popping an index for circular implementation
@@ -491,14 +493,16 @@ void task_data_transmit(void* param){
                 // Else, we need to transmit data
                 mqtt_client.connect("SEAM-BP Device");
                 vTaskDelay(pdMS_TO_TICKS(2000));
-                while(uxQueueMessagesWaiting(ReadyFeaturePacketQ_h) > 0 || uxQueueMessagesWaiting(ReadyWaveformPacketQ_h)|| (xEventGroupGetBits(sysEvent_h) & PROCESSING_BIT) == PROCESSING_BIT){
+                while(uxQueueMessagesWaiting(ReadyFeaturePacketQ_h) > 0 || uxQueueMessagesWaiting(ReadyWaveformPacketQ_h) > 0 || (xEventGroupGetBits(sysEvent_h) & PROCESSING_BIT) == PROCESSING_BIT){
                     if(xQueueReceive(ReadyWaveformPacketQ_h, &pidx, 50)){
                         // We have a ready waveform packet waiting, transmit
                         transmit_data(pidx, WF);
+                        xQueueSend(FreeWaveformPacketQ_h, &pidx, 0); // Send back to processing that this index is ready again
                     }
                     if(xQueueReceive(ReadyFeaturePacketQ_h, &pidx, 50)){
                         // We have a ready feature packet waiting, transmit
                         transmit_data(pidx, FEAT);
+                        xQueueSend(FreeFeaturePacketQ_h, &pidx, 0); // Send back to processing that this index is ready again
                     }
                     mqtt_client.loop(); 
                 }

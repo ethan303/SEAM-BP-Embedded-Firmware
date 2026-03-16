@@ -65,7 +65,7 @@ class AsyncMqttQThread(QThread):
                 self._handle_message(message)
 
     def _handle_message(self, message):
-        if message.topic == TOPIC_SEAM_WF:
+        if message.topic.matches(TOPIC_SEAM_WF):
             print("MQTT THREAD: Received SeamWaveformPacket, decoding...")
             packet = seambp_pb.SeamWaveformPacket()
             try:
@@ -73,18 +73,17 @@ class AsyncMqttQThread(QThread):
             except Exception as e:
                 print("MQTT THREAD: Error parsing waveform protobuf message")
             packet_dict = json_format.MessageToDict(packet)
-            print(packet_dict)
             if DEBUG == 1: # Only send to UI window if we are in a debug build
-                #self.data_signal.emit(packet_dict)
+                self.data_signal.emit(packet_dict)
                 pass
             else:
                 print("MQTT THREAD: Saving SeamWaveformPacket for transmission with endpoints...")
                 self._endpoint_send()
 
 
-        if message.topic == TOPIC_SEAM_FEATURES:
+        if message.topic.matches(TOPIC_SEAM_FEATURES):
             print("MQTT THREAD: Received  SeamFeaturesPacket, decoding...")
-            packet = seambp_pb.SeamFeaturesPacket()
+            packet = seambp_pb.SeamFeaturePacket()
             try:
                 packet.ParseFromString(message.payload)
             except Exception as e:
