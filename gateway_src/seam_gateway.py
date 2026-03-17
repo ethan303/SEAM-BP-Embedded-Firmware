@@ -2,6 +2,8 @@ import sys
 import asyncio
 import json
 import aiomqtt
+import numpy as np
+import requests
 import protobufs.seambp_pb2 as seambp_pb
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -22,17 +24,20 @@ TOPIC_SEAM_WF = "seambp/uah/seam_waveforms"
 TOPIC_SEAM_FEATURES = "seambp/uah/seam_features"
 
 DEBUG = None
-ml_endpoint = "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp"
-vital_endpoint = "https://post-vitals-n5tnnlmoxq-uc.a.run.app"
+ML_ENDPOINT = "https://seambp-api-n5tnnlmoxq-uc.a.run.app/predict_bp"
+VITALS_ENDPOINT = "https://post-vitals-n5tnnlmoxq-uc.a.run.app"
+CA_CERT_PATH = "./seam_cert.pem"
 
 if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
 class AsyncMqttQThread(QThread):
-    """ Runs an asyncio event loop, ran as a QThread derived class for ease of connecting
-        a debug window using GatewayPlottingWindow() declaration     
-    """
+    ''' Runs an asyncio event loop, ran as a QThread derived class for ease of connecting
+        a debug window using GatewayPlottingWindow() declaration
+
+        In production (non-debug mode), this will just be used as a normal thread execution running an asyncio event loop    
+    '''
 
     data_signal = pyqtSignal(dict)
 
@@ -78,11 +83,19 @@ class AsyncMqttQThread(QThread):
                 pass
             else:
                 print("MQTT THREAD: Saving SeamWaveformPacket for transmission with endpoints...")
-                self._endpoint_send()
+                # Append new data from protobuf packet (reverse since backwards on our device and how we transmit)
+                self.endpoint_data["inputs"]["pleth_1"].extend(packet_dict["ppgTransmitBuffer950"].reverse())
+                self.endpoint_data["inputs"]["pleth_2"].extend(packet_dict["ppgTransmitBuffer810"].reverse())
+                self.endpoint_data["inputs"]["pleth_2"].extend(packet_dict["ppgTransmitBuffer670"].reverse())
+                self.endpoint_data["inputs"]["ecg"].extend(packet_dict["ecgTransmitBuffer"].reverse())
+                # End of endpoint window?
+                if len(self.endpoint_data["inputs"]["pleth_1"]) == 1000: # In same packet, so all others should be same
+                    print("MQTT THREAD: Waveform data ready, assembling endpoint data")
+                    self._endpoint_send()
 
 
         if message.topic.matches(TOPIC_SEAM_FEATURES):
-            print("MQTT THREAD: Received  SeamFeaturesPacket, decoding...")
+            print("MQTT THREAD: Received SeamFeaturesPacket, decoding...")
             packet = seambp_pb.SeamFeaturePacket()
             try:
                 packet.ParseFromString(message.payload)
@@ -94,16 +107,20 @@ class AsyncMqttQThread(QThread):
                 pass # We are not plotting features in the debug window, so we do not need to emit this data to the window
             else:
                 print("MQTT THREAD: Saving SeamFeaturePacket for transmission with endpoints...")
+                # TODO: add features append here, will send whatever we have when the waveforms are ready
         
 
-    def _endpoint_send():
+    def _endpoint_send(self):
         ''' Assembles into endpoint data json for transmission
-            Each transmission with endpoint needs 5 packets, with total:
-            - 1000 values for ECG Waveform
-            - 1500 values for PPG Waveforms
-            - 120 values for PPG Features
-            - 25 values for ECG Features
+            Each transmission with endpoint needs 10 waveform packets
+            and however many feature packets it is for the heartbeats in the window
         '''
+        response = requests.post(ML_ENDPOINT, json=self.endpoint_data, verify=CA_CERT_PATH)
+        print(response.status_code)
+        self.endpoint_data.clear() # clear for next window
+
+
+        
 
 if __name__ == "__main__":
     try:
