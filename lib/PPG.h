@@ -18,6 +18,7 @@ struct PPG_Features {
     uint64_t pulse_height;  // Amplitude from start to peak
     uint64_t pulse_width;   // Width from start to end (ms)
     uint64_t dn_time;
+    float baseline;      // filtered sample value at the pulse start (peak)
 };
 
 // Peak detection constants
@@ -26,7 +27,8 @@ struct PPG_Features {
 #define NBMAX 28
 #define NA 3
 #define PPG_SAMPLE_RATE_HZ 100
-#define MIN_PEAK_INTERVAL_SAMPLES 20
+#define MIN_PEAK_INTERVAL_SAMPLES 45
+#define DN_SEARCH_MAX_SAMPLES 50
 
 // ============================================================================
 // CLASS DECLARATION
@@ -102,6 +104,9 @@ public:
 
 private:
     void detectPeak();
+    uint32_t dicroticNotchIdx = 0;
+    uint16_t dn_search_count = 0;
+    float dn_max_deriv = 0;
 
     volatile uint32_t numSamp = 0;
     const uint16_t fs = PPG_SAMPLE_RATE_HZ;
@@ -135,7 +140,8 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
         SEARCH_PEAK_PPG, 
         PEAK_CANDIDATE_PPG,
         UNSTABLE_PPG,
-        WAKE_PPG
+        WAKE_PPG,
+        DN_SEARCH
     } procState;
     enum ProcStateECG prevProcState;
 
@@ -152,7 +158,7 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     uint32_t lastindMaxDiff;
     float currentMaxSlopeVal;
     bool heartbeat;
-    float PPG_DER_THRESHOLD = -100;
+    float PPG_DER_THRESHOLD = -400;
     float diagMinDeriv = 0;
     float diagMaxDeriv = 0;
 
@@ -172,6 +178,7 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     uint64_t pulseWidths[MAX_FEATURE_BUFFER];
     uint64_t pulseHeights[MAX_FEATURE_BUFFER];
     uint64_t pulseMid[MAX_FEATURE_BUFFER];
+    uint64_t dicroticNotch[MAX_FEATURE_BUFFER];
     uint64_t rrIntervals[MAX_FEATURE_BUFFER];
     uint8_t featureWriteIndex = 0;
     uint8_t numFeatures = 0;
@@ -180,7 +187,8 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
     uint64_t lastPulseStartTime = 0;
     uint32_t lastPulseStartIndex = 0;
 
-    static const uint16_t CSV_BUF_SIZE = 60;  // Delay so peak/start flags can be written on correct sample
+    static const uint16_t CSV_BUF_SIZE = 60;
+    static const uint16_t CSV_OUTPUT_DELAY = 50;  // Delay output so retroactive flags land on correct sample
     struct CsvLine {
         uint32_t numSamp;
         uint64_t timestamp;
@@ -188,7 +196,9 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
         int peakFlag;
         int startFlag;
         int endFlag;
+        int dicroticNotchFlag;
         float rawDeriv;
+        uint32_t blDiff;
     };
     CsvLine csvBuf[CSV_BUF_SIZE];
 };
