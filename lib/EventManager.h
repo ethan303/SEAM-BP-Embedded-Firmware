@@ -12,8 +12,8 @@
 
 
 enum eventType{
-    DATA_TRANSMIT,  // PERIODIC (5-10 minutes): Handles sending buffered data, syncing with timeserver
-    HOUSEKEEPING    // PERIODIC: (10 minutes): Quick event that checks battery (sends alert if low), etc?
+    DATA_TRANSMIT,  // PERIODIC (5-10 minutes): Handles sending buffered data
+    HOUSEKEEPING    // PERIODIC: (10 minutes): Quick event that checks battery (sends alert if low), etc
 };
 
 class EventManager {

@@ -6,10 +6,10 @@
 #error Regenerate this file with the current version of nanopb generator.
 #endif
 
-PB_BIND(SeamPacketList, SeamPacketList, 4)
+PB_BIND(SeamFeaturePacket, SeamFeaturePacket, AUTO)
 
 
-PB_BIND(SeamPacket, SeamPacket, 2)
+PB_BIND(SeamWaveformPacket, SeamWaveformPacket, 2)
 
 
 PB_BIND(ECGFeatures, ECGFeatures, AUTO)

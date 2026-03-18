@@ -34,11 +34,15 @@ void ECG::update(int32_t incoming_sample) {
     nsamp++;
     firFilter(raw_sample); // LPF for 1kHz oversampled data
     ds_count++;
-    if(ds_count >= 5){ // Decimation to 200Hz after LPF
+    if(ds_count >= 4){ // Decimation to 250Hz after LPF
         ds_samp_ready = true; // -> for debugging purposes, for synchronizing sending PT samples over MQTT
         ds_count = 0; // Reset count
         ds_sample = (int32_t)ecg_hf_lpf_buf[0];
         nsamp_ds++;
+        if(nsamp_ds % 250 == 0){
+            // 1s passed, set wf_ready
+            wf_ready = true;
+        }
         rpeak_filter(ds_sample);
         if(nsamp_ds >= FS_L){ // Only run peak detector after 1s to let filters settle
             detect_rpeak();
@@ -526,12 +530,12 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     - Heart Rate Variability (ms) -> OVER BLE
     */
     // If we go back, the time of the peak (system time) is (millis() - true_peak_index*(1/200)*1000)
-    ECG_Features.abs_peak_time = (millis() - true_peak_index*(1/200.0f)*1000);
+    curr_abs_peak_time = (millis() - true_peak_index*(1/200.0f)*1000);
     ECG_Features.rr_interval_ms = (uint32_t)((rr_int * 1000) / FS_L);           // ms
     if(ECG_Features.rr_interval_ms == 0){
-        ECG_Features.heart_rate_bpm = 0; // Clamp to 0 to avoid potential div by 0
+        curr_heart_rate_bpm = 0; // Clamp to 0 to avoid potential div by 0
     } else {
-        ECG_Features.heart_rate_bpm  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
+        curr_heart_rate_bpm  = (60000.0f / ECG_Features.rr_interval_ms);        // BPM
     }
     int32_t backup_n = 20; // 100ms anchor, then average next 10 samples for baseline value
     int32_t start_idx = true_peak_index+backup_n;
@@ -543,7 +547,7 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     ECG_Features.r_peak_amplitude = rp_x[true_peak_index] - ECG_Features.baseline_amplitude;
     update_hrv(ECG_Features.rr_interval_ms); // Input is rr_int in ms
 
-    Serial.printf("PROCESSING: [ECG] - Peak found! BPM: %d\n", ECG_Features.heart_rate_bpm);
+    Serial.printf("PROCESSING: [ECG] - Peak found! BPM: %d\n", curr_heart_rate_bpm);
     //Serial.printf("PROCESSING: [ECG] true_peak_index: %d\n", true_peak_index);
     // Serial.printf("RR Interval (ms): %d\n", ECG_Features.rr_interval_ms);
     // Serial.printf("R Peak Amplitude: %d\n", ECG_Features.r_peak_amplitude);
@@ -567,8 +571,8 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     // Send over BLE beacon (given that BLE task awake)
     // Form BLE data packet
     ecg_ble_packet.packet_type = BLE_ECG;
-    ecg_ble_packet.hr = ECG_Features.heart_rate_bpm;
-    ecg_ble_packet.hrv = ECG_Features.hrv_ms;
+    ecg_ble_packet.hr = curr_heart_rate_bpm;
+    ecg_ble_packet.hrv = curr_hrv_ms;
     xQueueSend(bleQueue_h, &ecg_ble_packet, 0); // Send to BLE task to transmit
 }
 
@@ -600,9 +604,9 @@ void ECG::update_hrv(int32_t rr_int_ms){
         }
     }
     if(calc_count > 0){ // divide by 0 protection
-        ECG_Features.hrv_ms = sqrt((float)sum_diffs/((float)calc_count));
+        curr_hrv_ms = sqrt((float)sum_diffs/((float)calc_count));
     } else {
-        ECG_Features.hrv_ms = 0.0f; // Set 0 for now?
+        curr_hrv_ms = 0.0f; // Set 0 for now?
     }
     
 }

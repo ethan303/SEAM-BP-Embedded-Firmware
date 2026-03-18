@@ -46,10 +46,10 @@
 
 // ECG -------------------------------------------------------
 #define FS_H 1000 // Oversampled from sensor
-#define FS_L 200  // Downsampled for R-Peak and ML
+#define FS_L 250  // Downsampled for R-Peak and ML
 
 #define HRV_WIN 20
-#define RAW_WINDOW_SIZE 400 // 2s at 200Hz (raw buf size x)
+#define RAW_WINDOW_SIZE 250 // 1s at 250Hz (raw buf size x)
 #define BASELINE_WINDOW_ECG 50  // window size for baseline (mean), non-circular
 // ------------------------------------------------------------
 

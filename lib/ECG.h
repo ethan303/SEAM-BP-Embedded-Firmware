@@ -13,12 +13,9 @@ class ECG {
 public:
 
 struct ecg_features {
-  uint64_t abs_peak_time;
   uint32_t rr_interval_ms;
   uint32_t r_peak_amplitude;
   int64_t baseline_amplitude;
-  float hrv_ms = 0;
-  int32_t heart_rate_bpm;
 };
 
 
@@ -29,6 +26,9 @@ struct ecg_features {
     void update(int32_t); // update the ECG data
     bool ecg_debug_ready;
     bool ecg_features_ready;
+    uint64_t curr_abs_peak_time;
+    uint32_t curr_hrv_ms;
+    uint32_t curr_heart_rate_bpm;
 
     struct ecg_features ECG_Features;
 
@@ -51,6 +51,20 @@ struct ecg_features {
     rpeak_state_t rpeak_state = INIT; // So main can access it
 
     bool bad_rr = false;
+    bool wf_ready = false;
+
+
+    // Constants (all run at FS_L = 200 Hz)
+    static const int RP_XFILT_LEN  = RAW_WINDOW_SIZE;   // raw sample history for IIR LPF
+    static const int RP_YFILT_LEN  = 50;   // LPF output history (MWI uses y[16], y[17], y[32])
+    static const int RP_ZFILT_LEN  = 2;    // MWI/BPF output (z[0], z[1] for slope)
+    static const int RP_LENGTH     = 5;    // detected-peak ring buffer length
+    static const int RP_Z_TO_Y_DELAY = 16;
+    static const int RP_Y_TO_X_DELAY = 3;
+    static const int RP_RAW_PEAK_INDEX = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1;
+    static const int RP_PIPELINE_DELAY = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1; // 20 samples
+    // Public filter buffer
+    int32_t rp_x[RP_XFILT_LEN];  // raw 200 Hz history
 
 private:
   // Raw data processing (from ADS1219)
@@ -99,18 +113,10 @@ private:
 // R-Peak Detection Variables
 // Algorithm ported from offline program ecg_r_peak.cpp
 
-  // Constants (all run at FS_L = 200 Hz)
-  static const int RP_XFILT_LEN  = RAW_WINDOW_SIZE;   // raw sample history for IIR LPF
-  static const int RP_YFILT_LEN  = 50;   // LPF output history (MWI uses y[16], y[17], y[32])
-  static const int RP_ZFILT_LEN  = 2;    // MWI/BPF output (z[0], z[1] for slope)
-  static const int RP_LENGTH     = 5;    // detected-peak ring buffer length
-  static const int RP_Z_TO_Y_DELAY = 16;
-  static const int RP_Y_TO_X_DELAY = 3;
-  static const int RP_RAW_PEAK_INDEX = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1;
-  static const int RP_PIPELINE_DELAY = RP_Z_TO_Y_DELAY + RP_Y_TO_X_DELAY + 1; // 20 samples
+  
 
   // Filter buffers
-  int32_t rp_x[RP_XFILT_LEN];  // raw 200 Hz history
+  
   int32_t rp_y[RP_YFILT_LEN];  // IIR LPF output
   int32_t rp_z[RP_ZFILT_LEN];  // MWI/BPF output
 

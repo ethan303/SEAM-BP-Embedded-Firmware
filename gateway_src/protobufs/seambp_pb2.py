@@ -24,27 +24,27 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16protobufs/seambp.proto\".\n\x0eSeamPacketList\x12\x1c\n\x07packets\x18\x01 \x03(\x0b\x32\x0b.SeamPacket\"\xe0\x02\n\nSeamPacket\x12\x0e\n\x06header\x18\x01 \x01(\r\x12(\n\x12\x65\x63g_feature_packet\x18\x02 \x01(\x0b\x32\x0c.ECGFeatures\x12,\n\x16ppg_feature_packet_950\x18\x03 \x01(\x0b\x32\x0c.PPGFeatures\x12,\n\x16ppg_feature_packet_810\x18\x04 \x01(\x0b\x32\x0c.PPGFeatures\x12,\n\x16ppg_feature_packet_670\x18\x05 \x01(\x0b\x32\x0c.PPGFeatures\x12\x1f\n\x13\x65\x63g_transmit_buffer\x18\x06 \x03(\x07\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_950\x18\x07 \x03(\x07\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_810\x18\x08 \x03(\x07\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_670\x18\t \x03(\x07\x42\x02\x10\x01\"\x9a\x01\n\x0b\x45\x43GFeatures\x12\x15\n\rabs_peak_time\x18\x01 \x01(\x04\x12\x16\n\x0err_interval_ms\x18\x02 \x01(\r\x12\x18\n\x10r_peak_amplitude\x18\x03 \x01(\r\x12\x1a\n\x12\x62\x61seline_amplitude\x18\x04 \x01(\x03\x12\x0e\n\x06hrv_ms\x18\x05 \x01(\x02\x12\x16\n\x0eheart_rate_bpm\x18\x06 \x01(\x05\"\xc6\x01\n\x0bPPGFeatures\x12\x16\n\x0eheart_rate_bpm\x18\x01 \x01(\x05\x12\x16\n\x0err_interval_ms\x18\x02 \x01(\x04\x12\x18\n\x10pulse_start_time\x18\x03 \x01(\x04\x12\x16\n\x0epulse_mid_time\x18\x04 \x01(\x04\x12\x16\n\x0epulse_end_time\x18\x05 \x01(\x04\x12\x14\n\x0cpulse_height\x18\x06 \x01(\x04\x12\x16\n\x0epulse_width_ms\x18\x07 \x01(\x04\x12\x0f\n\x07\x64n_time\x18\x08 \x01(\x04\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16protobufs/seambp.proto\"\xd7\x01\n\x11SeamFeaturePacket\x12\x0e\n\x06header\x18\x01 \x01(\r\x12(\n\x12\x65\x63g_feature_packet\x18\x02 \x01(\x0b\x32\x0c.ECGFeatures\x12,\n\x16ppg_feature_packet_950\x18\x03 \x01(\x0b\x32\x0c.PPGFeatures\x12,\n\x16ppg_feature_packet_810\x18\x04 \x01(\x0b\x32\x0c.PPGFeatures\x12,\n\x16ppg_feature_packet_670\x18\x05 \x01(\x0b\x32\x0c.PPGFeatures\"\xb4\x01\n\x12SeamWaveformPacket\x12\x0e\n\x06header\x18\x01 \x01(\r\x12\x1f\n\x13\x65\x63g_transmit_buffer\x18\x02 \x03(\x0f\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_950\x18\x03 \x03(\x0f\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_810\x18\x04 \x03(\x0f\x42\x02\x10\x01\x12#\n\x17ppg_transmit_buffer_670\x18\x05 \x03(\x0f\x42\x02\x10\x01\"[\n\x0b\x45\x43GFeatures\x12\x16\n\x0err_interval_ms\x18\x02 \x01(\r\x12\x18\n\x10r_peak_amplitude\x18\x03 \x01(\r\x12\x1a\n\x12\x62\x61seline_amplitude\x18\x04 \x01(\x03\"\x82\x01\n\x0bPPGFeatures\x12\x14\n\x0cpulse_height\x18\x01 \x01(\x04\x12\x16\n\x0epulse_width_ms\x18\x02 \x01(\x04\x12\x0b\n\x03pat\x18\x03 \x01(\r\x12\x0b\n\x03ptt\x18\x04 \x01(\r\x12\x0f\n\x07\x64n_time\x18\x05 \x01(\r\x12\x1a\n\x12\x62\x61seline_amplitude\x18\x06 \x01(\rb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'protobufs.seambp_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_SEAMPACKET'].fields_by_name['ecg_transmit_buffer']._loaded_options = None
-  _globals['_SEAMPACKET'].fields_by_name['ecg_transmit_buffer']._serialized_options = b'\020\001'
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_950']._loaded_options = None
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_950']._serialized_options = b'\020\001'
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_810']._loaded_options = None
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_810']._serialized_options = b'\020\001'
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_670']._loaded_options = None
-  _globals['_SEAMPACKET'].fields_by_name['ppg_transmit_buffer_670']._serialized_options = b'\020\001'
-  _globals['_SEAMPACKETLIST']._serialized_start=26
-  _globals['_SEAMPACKETLIST']._serialized_end=72
-  _globals['_SEAMPACKET']._serialized_start=75
-  _globals['_SEAMPACKET']._serialized_end=427
-  _globals['_ECGFEATURES']._serialized_start=430
-  _globals['_ECGFEATURES']._serialized_end=584
-  _globals['_PPGFEATURES']._serialized_start=587
-  _globals['_PPGFEATURES']._serialized_end=785
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ecg_transmit_buffer']._loaded_options = None
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ecg_transmit_buffer']._serialized_options = b'\020\001'
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_950']._loaded_options = None
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_950']._serialized_options = b'\020\001'
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_810']._loaded_options = None
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_810']._serialized_options = b'\020\001'
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_670']._loaded_options = None
+  _globals['_SEAMWAVEFORMPACKET'].fields_by_name['ppg_transmit_buffer_670']._serialized_options = b'\020\001'
+  _globals['_SEAMFEATUREPACKET']._serialized_start=27
+  _globals['_SEAMFEATUREPACKET']._serialized_end=242
+  _globals['_SEAMWAVEFORMPACKET']._serialized_start=245
+  _globals['_SEAMWAVEFORMPACKET']._serialized_end=425
+  _globals['_ECGFEATURES']._serialized_start=427
+  _globals['_ECGFEATURES']._serialized_end=518
+  _globals['_PPGFEATURES']._serialized_start=521
+  _globals['_PPGFEATURES']._serialized_end=651
 # @@protoc_insertion_point(module_scope)

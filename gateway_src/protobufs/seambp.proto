@@ -4,38 +4,36 @@ syntax = "proto3";
 // See also the nanopb .options file for static memory config for SEAMBP Device
 // Protobufs are used typically as a self contained message, so define repeated fields for arrays
 
-message SeamPacketList {
-    repeated SeamPacket packets = 1;
-}
 
-message SeamPacket { // Total Packet Size: 
+
+message SeamFeaturePacket { // ~48 bytes total (4 bytes header + 16 bytes ECG features + 3*32 bytes PPG features)
+    // sent over MQTT in topic seambp/uah/features
     uint32 header = 1;  // 4 bytes total
-    ECGFeatures ecg_feature_packet = 2; // 32 bytes total
-    PPGFeatures ppg_feature_packet_950 = 3; // 68 bytes total
-    PPGFeatures ppg_feature_packet_810 = 4; // 68 bytes total
-    PPGFeatures ppg_feature_packet_670 = 5; // 68 bytes total
-    repeated fixed32 ecg_transmit_buffer = 6 [packed=true];     // 1s: 800 bytes total (200Hz ECG)
-    repeated fixed32 ppg_transmit_buffer_950 = 7 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
-    repeated fixed32 ppg_transmit_buffer_810 = 8 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
-    repeated fixed32 ppg_transmit_buffer_670 = 9 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    ECGFeatures ecg_feature_packet = 2;
+    PPGFeatures ppg_feature_packet_950 = 3;
+    PPGFeatures ppg_feature_packet_810 = 4;
+    PPGFeatures ppg_feature_packet_670 = 5;
 }
 
-message ECGFeatures { // 32 bytes total
-    uint64 abs_peak_time = 1;
+message SeamWaveformPacket { // ~2.2kB total (1s of data at 250Hz ECG and 100Hz PPG for 3 wavelengths)
+    // sent over MQTT in topic seambp/uah/waveforms
+    uint32 header = 1;  // 4 bytes total
+    repeated sfixed32 ecg_transmit_buffer = 2 [packed=true];     // 1s: 1000 bytes total (250Hz ECG)
+    repeated sfixed32 ppg_transmit_buffer_950 = 3 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    repeated sfixed32 ppg_transmit_buffer_810 = 4 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    repeated sfixed32 ppg_transmit_buffer_670 = 5 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+}
+message ECGFeatures { // 16 bytes total
     uint32 rr_interval_ms = 2;
     uint32 r_peak_amplitude = 3;
     int64 baseline_amplitude = 4;
-    float hrv_ms = 5;
-    int32 heart_rate_bpm = 6;
 }
 
-message PPGFeatures { // 68 bytes total (optimize for uint32 probably)
-    int32 heart_rate_bpm = 1;
-    uint64 rr_interval_ms = 2;
-    uint64 pulse_start_time = 3;
-    uint64 pulse_mid_time = 4;
-    uint64 pulse_end_time = 5;
-    uint64 pulse_height = 6;
-    uint64 pulse_width_ms = 7;
-    uint64 dn_time = 8;
+message PPGFeatures { // 32 bytes total
+    uint64 pulse_height = 1;
+    uint64 pulse_width_ms = 2;
+    uint32 pat = 3;
+    uint32 ptt = 4;
+    uint32 dn_time = 5;
+    uint32 baseline_amplitude = 6;
 }

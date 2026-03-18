@@ -10,15 +10,12 @@
 // ============================================================================
 
 struct PPG_Features {
-    int32_t ppg_hr;      // ppg heart rate (BPM)
-    uint64_t ppg_rr_int;    // ppg RR interval (ms)
-    uint64_t pulse_st;   // pulse start time (ms)
-    uint64_t pulse_midt; // pulse mid time (ms) - Peak/Max Slope times
-    uint64_t pulse_endt; // pulse end time (ms)
-    uint64_t pulse_height;  // Amplitude from start to peak
-    uint64_t pulse_width;   // Width from start to end (ms)
-    uint64_t dn_time;
-    float baseline;      // filtered sample value at the pulse start (peak)
+    uint64_t pulse_height;
+    uint64_t pulse_width_ms;
+    uint32_t pat;
+    uint32_t ptt;
+    uint32_t dn_time;
+    uint32_t baseline_amplitude;
 };
 
 // Peak detection constants
@@ -49,7 +46,7 @@ public:
     float filteredSample[NBMAX];
     float filtDerivative[NA];
 
-    uint32_t transmit_buffer[100]; // 1 second buffer for transmission
+    int32_t transmit_buffer[100]; // 1 second buffer for transmission
     
     // Initialization
     static void begin();                    // initialize the PPG module
@@ -67,6 +64,12 @@ public:
     uint16_t checkSamples();
     bool empty();
     void readSample();
+
+    uint64_t pulse_endt;
+    uint64_t pulse_st;
+    uint64_t pulse_midt;
+    uint64_t ppg_rr_int;
+    int32_t ppg_hr;
 
 
 

@@ -74,6 +74,9 @@ PPG::PPG(const char* name) : label(name) {
 
 void PPG::lpFilter(float input){
     // Shift history buffer (raw input samples)
+    for(int i = 99; i > 0; i--){ // shift transmit buffer
+        transmit_buffer[i] = transmit_buffer[i - 1];
+    }
     for (int i = NB - 1; i > 0; i--) {
         lp_history[i] = lp_history[i - 1];
         filteredSample[i] = filteredSample[i - 1];
@@ -87,32 +90,6 @@ void PPG::lpFilter(float input){
     }
     filteredSample[0] = sum;
 }
-
-// void PPG::detectDicroticNotch(uint32_t startSampleIndex) {
-//     // Walk backwards from the start flag (pulse peak) through derivative history.
-//     // Index 0 = start (newest). Increasing index = older samples.
-//     // Dicrotic notch: derivative[i-1] > 0 (newer) and derivative[i+1] < 0 (older).
-//     // That zero crossing (neg->pos in forward time) is a local minimum = the notch.
-
-//     uint32_t samplesAgo = numSamp - startSampleIndex;
-//     uint32_t startBufIdx = (historyWriteIndex - 1 - samplesAgo + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE;
-
-//     for (uint32_t i = 1; i <= 50; i++) {
-//         uint32_t idx     = (startBufIdx - i     + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE;
-//         uint32_t iNewer  = (startBufIdx - i + 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE;
-//         uint32_t iOlder  = (startBufIdx - i - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE;
-
-//         if (derivativeHistory[iNewer] > 0 && derivativeHistory[iOlder] < 0) {
-//             currentFeatures.dn_time = historyTimestamps[idx];
-//             dicroticNotchFlag = 50000;
-
-//             uint32_t notchSamp = startSampleIndex - i;
-//             if (numSamp - notchSamp < CSV_BUF_SIZE)
-//                 csvBuf[notchSamp % CSV_BUF_SIZE].dicroticNotchFlag = 50000;
-//             return;
-//         }
-//     }
-// }
 
 void PPG::update_baseline(){
     // Calculates baselines in 25 sample windows (400ms)
@@ -267,9 +244,9 @@ void PPG::detectPeak() {
                         uint64_t rr_timestamp = 0;
                         uint32_t rr_samples = 0;
                         if (lastPulseStartTime != 0) {
-                            rr_timestamp = currentFeatures.pulse_st - lastPulseStartTime;
+                            rr_timestamp = pulse_st - lastPulseStartTime;
                             rr_samples = startIndex - lastPulseStartIndex;
-                            currentFeatures.ppg_rr_int = rr_timestamp;
+                            ppg_rr_int = rr_timestamp;
                         }
 
                         lastPulseStartTime = pulseStartTime;
@@ -282,7 +259,7 @@ void PPG::detectPeak() {
                             csvBuf[startIndex % CSV_BUF_SIZE].startFlag = 100000;
 
                         int32_t samplesAgoMid = numSamp - indMaxDiff;
-                        currentFeatures.pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
                         
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
@@ -342,16 +319,16 @@ void PPG::detectPeak() {
     } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
         // Calculate pulse width from start to end
-        currentFeatures.pulse_width = (currentFeatures.pulse_endt - currentFeatures.pulse_st);
+        currentFeatures.pulse_width_ms = (pulse_endt - pulse_st);
         currentFeatures.pulse_height = (int64_t)(pulseStartVal);
-        currentFeatures.ppg_hr = (currentFeatures.ppg_rr_int > 0)
-            ? (int32_t)(60000ULL / currentFeatures.ppg_rr_int) : 0;
+        ppg_hr = (ppg_rr_int > 0)
+            ? (int32_t)(60000ULL / ppg_rr_int) : 0;
        // Serial.printf("Pulse height: %llu\n", currentFeatures.pulse_height);
         
         // save features to feature buffers:
         uint8_t index = featureWriteIndex % MAX_FEATURE_BUFFER;
-        pulseWidths[index] = currentFeatures.pulse_width;
-        pulseStartIndices[index] = currentFeatures.pulse_st;
+        pulseWidths[index] = currentFeatures.pulse_width_ms;
+        pulseStartIndices[index] = pulse_st;
         pulseStartValues[index] = currentFeatures.pulse_height;
         pulseEndIndices[index] = currentFeatures.pulse_endt;
         pulseMid[index] = currentFeatures.pulse_midt;
