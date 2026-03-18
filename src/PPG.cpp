@@ -89,6 +89,8 @@ void PPG::lpFilter(float input){
         sum += B[i] * lp_history[i];
     }
     filteredSample[0] = sum;
+    
+    transmit_buffer[0] = filteredSample[0];
 }
 
 void PPG::update_baseline(){
