@@ -4,7 +4,7 @@
 
 #define DEBUG 1
 #define SLEEP 0
-#define PPG_CSV_LOG 1   // Emit CSV to Serial: wavelength,sample_num,timestamp_ms,filtered_value,peak_flag,start_flag,end_flag,dicrotic_notch_flag,derivative,bl_diff
+#define PPG_CSV_LOG 0   // Emit CSV to Serial: wavelength,sample_num,timestamp_ms,filtered_value,peak_flag,start_flag,end_flag,dicrotic_notch_flag,derivative,bl_diff
 
 // Common I2C bus pins (for both sensors)
 #define SDA 3 // Default pins for no argument Wire.begin(), but want to be certain

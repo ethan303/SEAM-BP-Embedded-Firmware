@@ -67,6 +67,9 @@ public:
 
     uint64_t pulse_endt;
     uint64_t pulse_st;
+    uint64_t pulse_max;
+    uint64_t pulse_height;
+    uint64_t pulse_width;
     uint64_t pulse_midt;
     uint64_t ppg_rr_int;
     int32_t ppg_hr;
@@ -101,6 +104,10 @@ public:
     float bl_value;
     bool full = false;
     int32_t bl_rm;
+
+
+    void collectFeatures();
+
 
     // Baseline removal variables
 
@@ -189,6 +196,7 @@ uint16_t fiveSecIndex;                        // current index in 5 second buffe
 
     uint64_t lastPulseStartTime = 0;
     uint32_t lastPulseStartIndex = 0;
+    float lastPulseStartVal = 0;
 
     static const uint16_t CSV_BUF_SIZE = 60;
     static const uint16_t CSV_OUTPUT_DELAY = 50;  // Delay output so retroactive flags land on correct sample
