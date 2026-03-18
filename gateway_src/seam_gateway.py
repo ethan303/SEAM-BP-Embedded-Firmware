@@ -91,7 +91,7 @@ class AsyncMqttQThread(QThread):
                 # End of endpoint window?
                 if len(self.endpoint_data["inputs"]["pleth_1"]) == 1000: # In same packet, so all others should be same
                     print("MQTT THREAD: Waveform data ready, assembling endpoint data")
-                    self._endpoint_send()
+                    #self._endpoint_send()
 
 
         if message.topic.matches(TOPIC_SEAM_FEATURES):
@@ -103,8 +103,8 @@ class AsyncMqttQThread(QThread):
                 print("MQTT THREAD: Error parsing feature protobuf message")
             packet_dict = json_format.MessageToDict(packet)
             print(packet_dict)
-            if DEBUG == 1: # Only send to UI window if we are in a debug build
-                pass # We are not plotting features in the debug window, so we do not need to emit this data to the window
+            if DEBUG == 1:
+                self.data_signal.emit(packet_dict)
             else:
                 print("MQTT THREAD: Saving SeamFeaturePacket for transmission with endpoints...")
                 # TODO: add features append here, will send whatever we have when the waveforms are ready

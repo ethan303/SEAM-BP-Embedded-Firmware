@@ -349,9 +349,9 @@ int32_t ECG::detect_rpeak() {
                             // Serial.printf("Raw RR INT: %d\n", RR_int);
                             // Reject if RR outside 45–200 BPM (samples: 60 = 200 BPM, 267 = 45 BPM); store as candidate for missed-peak path
                             // Though, don't skip this if this is a first peak, we want to sync back up with the heartbeats
-                            if (RR_int <= (uint32_t)((60000/200) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
+                            if (RR_int <= (uint32_t)((60000/130) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
-                                // Serial.printf("Rejecting out of range peak\n");
+                                Serial.printf("Rejecting out of range peak\n");
                                 rpeak_state = UNSTABLE; // Also unstable when we see a bad BPM or RR interval
                                 bad_rr = true;
                                 return 0;

@@ -376,6 +376,7 @@ void task_process(void* param){
                         memcpy(&feature_packets[idx].ppg_feature_packet_950, &ppg_950.currentFeatures, sizeof(ppg_950.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_810, &ppg_810.currentFeatures, sizeof(ppg_810.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_670, &ppg_670.currentFeatures, sizeof(ppg_670.currentFeatures));
+                        feature_packets[idx].timestamp_ms = ppg_950.pulse_st;
                         xQueueSend(ReadyFeaturePacketQ_h, &idx, 0); // Send index to transmit data task to signal ready
                     } else {
                         // Empty, so no free ones left, probably offline and overflowed
@@ -391,6 +392,7 @@ void task_process(void* param){
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_950, &ppg_950.transmit_buffer, sizeof(ppg_950.transmit_buffer));
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_810, &ppg_810.transmit_buffer, sizeof(ppg_810.transmit_buffer));
                     memcpy(&waveform_packets[idx].ppg_transmit_buffer_670, &ppg_670.transmit_buffer, sizeof(ppg_670.transmit_buffer));
+                    waveform_packets[idx].timestamp_ms = millis() - 1000; // Starts 1s ago
                     xQueueSend(ReadyWaveformPacketQ_h, &idx, 0); // Send to ready to send queue
                 } else {
                     // Empty, so no free waveform packets left in memory, probably offline and overflowed
