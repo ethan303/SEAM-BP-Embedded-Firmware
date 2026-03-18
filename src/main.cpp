@@ -236,24 +236,24 @@ void setup(){
     #if DEBUG
         // Make sure connected to MQTT and WiFi for running debug setup
         // Runs a single debug task for handling everything
-        advertising->start();
-        WiFi.begin(ssid, password);
-        // Serial.print("SETUP: Connecting to WiFi.");
-        while (WiFi.status() != WL_CONNECTED) {
-            delay(500);
-            // Serial.print(".");
-        }
-        // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
-        mqtt_client.connect("SEAM-BP-DebugClient");
-        delay(2000);
-        if(mqtt_client.connected()){
-            Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
-        } else {
-            Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
-        }
+        // advertising->start();
+        // WiFi.begin(ssid, password);
+        // // Serial.print("SETUP: Connecting to WiFi.");
+        // while (WiFi.status() != WL_CONNECTED) {
+        //     delay(500);
+        //     // Serial.print(".");
+        // }
+        // // Serial.printf("\nSETUP: WiFi connected! IP address: %s\n", WiFi.localIP().toString().c_str());
+        // mqtt_client.connect("SEAM-BP-DebugClient");
+        // delay(2000);
+        // if(mqtt_client.connected()){
+        //     Serial.printf("SETUP: Connected to MQTT broker at %s\n", broker_id);
+        // } else {
+        //     Serial.printf("SETUP: Failed to connect to MQTT broker at %s\n", broker_id);
+        // }
         Serial.println("SETUP: SEAM-BP DEBUG device online, initializing peripherals...");
         xTaskCreate(task_debug, "DebugTask", 4096, NULL, 15, &debugTask_h);
-        attachInterrupt(digitalPinToInterrupt(PIN_ECG_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
+        //attachInterrupt(digitalPinToInterrupt(PIN_ECG_RDY), ecgRdyISR, FALLING); // Active low (attach interrupt after creating task)
         attachInterrupt(digitalPinToInterrupt(PIN_PPG_RDY), ppgRdyISR, FALLING);
         
     #else

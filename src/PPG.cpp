@@ -4,7 +4,7 @@
 #include <string.h>
 
 int peakFlag = 0;
-//int startFlag = 0;
+int dicroticNotchFlag = 0;
 extern char ppg_config; // From main.cpp -> tells what PPG configuration we are using (for testing ideal config)
 extern SemaphoreHandle_t i2c_lock;
 
@@ -89,7 +89,7 @@ void PPG::lpFilter(float input){
         sum += B[i] * lp_history[i];
     }
     filteredSample[0] = sum;
-
+    
     transmit_buffer[0] = filteredSample[0];
 }
 
@@ -128,6 +128,7 @@ void PPG::detectPeak() {
     // compute derivative
     filtDerivative[1] = filtDerivative[0];
     filtDerivative[0] = filteredSample[0] - filteredSample[1];
+    float rawDeriv = filtDerivative[0];  // Save unclamped derivative for CSV
 
     // Write current sample data into circular history buffers (before clamping derivative)
     filteredHistory[historyWriteIndex] = filteredSample[0];
@@ -137,6 +138,18 @@ void PPG::detectPeak() {
     if (!historyInitialized && historyWriteIndex == 0) {
         historyInitialized = true;
     }
+
+    // Store current sample into CSV buffer (flags zeroed; set retroactively at correct positions)
+    CsvLine& cl = csvBuf[numSamp % CSV_BUF_SIZE];
+    cl.numSamp = numSamp;
+    cl.timestamp = timestamp;
+    cl.filteredSample = filteredSample[0];
+    cl.peakFlag = 0;
+    cl.startFlag = 0;
+    cl.endFlag = 0;
+    cl.dicroticNotchFlag = 0;
+    cl.rawDeriv = rawDeriv;
+    cl.blDiff = bl_diff_history[0];
 
 #if DEBUG == 1
     if (filtDerivative[0] < diagMinDeriv) diagMinDeriv = filtDerivative[0];
@@ -167,9 +180,15 @@ void PPG::detectPeak() {
                 pulseEndValues[numPulseEnds % MAX_ZERO_CROSSINGS] = filteredSample[0];
                 if (numPulseEnds < MAX_ZERO_CROSSINGS) numPulseEnds++;
 
-                pulse_endt = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                currentFeatures.pulse_endt = historyTimestamps[(historyWriteIndex - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+
+                csvBuf[numSamp % CSV_BUF_SIZE].endFlag = 100000;
+
                 heartbeat = false;
-                pulse_completed = true;
+                //pulse_completed = true;
+                procState = DN_SEARCH;
+                dn_search_count = 0;
+                dn_max_deriv = 0;
                 csvEvent = "PEAK_END";
         } 
         // Detect maximum slope
@@ -212,14 +231,17 @@ void PPG::detectPeak() {
                             }
                             
                         }
+                        
 
                         preZeroCrossInd = startIndex;
                         pulseStartIndices[numPulseStarts % MAX_ZERO_CROSSINGS] = preZeroCrossInd;
                         pulseStartValues[numPulseStarts % MAX_ZERO_CROSSINGS] = pulseStartVal;
+
                         if (numPulseStarts < MAX_ZERO_CROSSINGS) numPulseStarts++;
 
                         uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-                        pulse_st = pulseStartTime;
+                        currentFeatures.pulse_st = pulseStartTime;
+                        currentFeatures.baseline = pulseStartVal;
 
                         uint64_t rr_timestamp = 0;
                         uint32_t rr_samples = 0;
@@ -245,8 +267,8 @@ void PPG::detectPeak() {
                         heartbeat = true;
                         //features_ready = true;
                         if (rr_timestamp > 0) {
-                            Serial.printf("PROCESSING: [%s] PPG Peak -> BPM(ts): %.2f\n",
-                                label, 60000.0f / (float)rr_timestamp);
+                            //Serial.printf("PROCESSING: [%s] PPG Peak -> BPM(ts): %.2f\n",
+                            //    label, 60000.0f / (float)rr_timestamp);
                         }
                     }
                         //     #if DEBUG == 1
@@ -277,6 +299,24 @@ void PPG::detectPeak() {
                 procState = UNSTABLE_PPG;
             }
         break;
+        case DN_SEARCH:
+            dn_search_count++;
+            // if (rawDeriv > dn_max_deriv)
+            //     dn_max_deriv = rawDeriv;
+
+            if (dn_search_count <= DN_SEARCH_MAX_SAMPLES) {
+                if (dn_search_count >= 15 && filtDerivative[0] < 0.0 && filtDerivative[1] >= 0.0) {
+                    dicroticNotchIdx = numSamp;
+                    currentFeatures.dn_time = timestamp;
+                    dicroticNotchFlag = 50000;
+                    csvBuf[numSamp % CSV_BUF_SIZE].dicroticNotchFlag = 50000;
+                    pulse_completed = true;
+                    procState = SEARCH_PEAK_PPG;
+                }
+            } else {
+                procState = SEARCH_PEAK_PPG;
+            }
+        break;
         
     } 
     if (pulse_completed && numPulseStarts > 0 && numPulseEnds > 0) {
@@ -292,9 +332,10 @@ void PPG::detectPeak() {
         pulseWidths[index] = currentFeatures.pulse_width_ms;
         pulseStartIndices[index] = pulse_st;
         pulseStartValues[index] = currentFeatures.pulse_height;
-        pulseEndIndices[index] = pulse_endt;
-        pulseMid[index] = pulse_midt;
-        rrIntervals[index] = ppg_rr_int;
+        pulseEndIndices[index] = currentFeatures.pulse_endt;
+        pulseMid[index] = currentFeatures.pulse_midt;
+        dicroticNotch[index] = currentFeatures.dn_time;
+        rrIntervals[index] = currentFeatures.ppg_rr_int;
 
         featureWriteIndex = (featureWriteIndex + 1 ) % MAX_FEATURE_BUFFER;
         if (numFeatures < MAX_FEATURE_BUFFER) {
@@ -339,12 +380,15 @@ void PPG::detectPeak() {
 
 #if PPG_CSV_LOG
     {
-    //    int wavelength = atoi(label);
-    //    if (wavelength == 670) {
-    //        Serial.printf("%d,%u,%llu,%.4f,%d,%.4f, %d\n",
-    //            wavelength, numSamp, timestamp, filteredSample[0], peakFlag, rawDeriv, bl_diff_history[0]);
-    //    }
-    //    peakFlag = 0;
+       int wavelength = atoi(label);
+       if (wavelength == 950 && numSamp >= CSV_OUTPUT_DELAY) {
+           uint32_t outSamp = numSamp - CSV_OUTPUT_DELAY;
+           CsvLine& out = csvBuf[outSamp % CSV_BUF_SIZE];
+           Serial.printf("%d,%u,%llu,%.4f,%d,%d,%d,%d,%.4f,%u\n",
+               wavelength, out.numSamp, out.timestamp, out.filteredSample,
+               out.peakFlag, out.startFlag, out.endFlag, out.dicroticNotchFlag,
+               out.rawDeriv, out.blDiff);
+       }
     }
 #endif
 }
