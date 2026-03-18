@@ -13,6 +13,7 @@ message SeamFeaturePacket { // ~48 bytes total (4 bytes header + 16 bytes ECG fe
     PPGFeatures ppg_feature_packet_950 = 3;
     PPGFeatures ppg_feature_packet_810 = 4;
     PPGFeatures ppg_feature_packet_670 = 5;
+    uint64 timestamp_ms = 6;  // Epoch ms or millis() for feature-to-waveform alignment
 }
 
 message SeamWaveformPacket { // ~2.2kB total (1s of data at 250Hz ECG and 100Hz PPG for 3 wavelengths)
@@ -22,6 +23,7 @@ message SeamWaveformPacket { // ~2.2kB total (1s of data at 250Hz ECG and 100Hz 
     repeated sfixed32 ppg_transmit_buffer_950 = 3 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
     repeated sfixed32 ppg_transmit_buffer_810 = 4 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
     repeated sfixed32 ppg_transmit_buffer_670 = 5 [packed=true]; // 1s: 400 bytes total (100Hz PPG)
+    uint64 timestamp_ms = 6;  // Epoch ms or millis() for feature-to-waveform alignment
 }
 message ECGFeatures { // 16 bytes total
     uint32 rr_interval_ms = 2;
