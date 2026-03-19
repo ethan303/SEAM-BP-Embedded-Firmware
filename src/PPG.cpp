@@ -19,6 +19,7 @@ void PPG::update(float input) {
 
 PPG::PPG() : PPG("PPG") {}
 
+
 PPG::PPG(const char* name) : label(name) {
     // Create MAX86174 object
     // ppg_sensor = new MAX86174(5,18);     moved initialization to main function
@@ -198,7 +199,7 @@ void PPG::detectPeak() {
         break;
         
         case PEAK_CANDIDATE_PPG:
-            if (filtDerivative[0] <= PPG_DER_THRESHOLD) {
+            if (filtDerivative[0] <= PPG_DER_THRESHOLD) {       // peak of pulse n
                 candidatePulseWidth++;
                 if (filtDerivative[0] <= currentMaxDiff) {
                     currentMaxDiff = filtDerivative[0];
@@ -221,32 +222,31 @@ void PPG::detectPeak() {
                             if (derivativeHistory[histIdx] >= 0.0) {
                                 samplesAgoStart = i;
                                 startIndex = numSamp - i;
-                                pulseStartVal = filteredHistory[histIdx];
+                                pulseStartVal = filteredHistory[histIdx];   // start val for pulse n
                                 break;
                             }
                         }
 
                         uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
 
-                        // Complete PREVIOUS pulse: end = this pulse's start
+                        // Complete PREVIOUS pulse: end = this pulse's start    
+                        // pulse width = pulse start(n) - pulse start(n-1), width for pulse n-1 
                         if (lastPulseStartTime != 0) {
                             pulse_width = pulseStartTime - lastPulseStartTime;
                             if (numSamp - startIndex < CSV_BUF_SIZE)
-                                csvBuf[startIndex % CSV_BUF_SIZE].endFlag = 100000;
-                            collectFeatures(); 
-                           // pulse_completed = true;
+                                csvBuf[startIndex % CSV_BUF_SIZE].endFlag = 100000;     // end for pulse n-1 
+                            collectFeatures();  // features for pulse n - 1
                         }
 
                         // Update for NEW pulse
                         preZeroCrossInd = startIndex;
-                        //pulseStartIndices[numPulseStarts % MAX_ZERO_CROSSINGS] = preZeroCrossInd;
-                       // pulseStartValues[numPulseStarts % MAX_ZERO_CROSSINGS] = pulseStartVal;
                         if (numPulseStarts < MAX_ZERO_CROSSINGS) numPulseStarts++;
 
-                        pulse_st = pulseStartTime;
+                        prev_pulse_st = pulse_st;   // start time for pulse n - 1
+                        pulse_st = pulseStartTime;  // start time for pulse n 
                         //currentFeatures.baseline_amplitude = pulseStartVal;
 
-                        lastPulseStartTime = pulseStartTime;
+                        lastPulseStartTime = pulseStartTime;    
                         lastPulseStartIndex = startIndex;
                         lastPulseStartVal = pulseStartVal;
 
@@ -256,7 +256,9 @@ void PPG::detectPeak() {
                             csvBuf[startIndex % CSV_BUF_SIZE].startFlag = 100000;
 
                         int32_t samplesAgoMid = numSamp - indMaxDiff;
-                        pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        prev_pulse_midt = pulse_midt;   // mid time for pulse n - 1
+                        pulse_midt = historyTimestamps[(historyWriteIndex - samplesAgoMid - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];    
+                        // mid time for pulse n 
 
                         lastindMaxDiff = indMaxDiff;
                         heartbeat = true;
@@ -317,6 +319,6 @@ void PPG::detectPeak() {
 void PPG::collectFeatures() {
     currentFeatures.pulse_height = pulse_height;
     currentFeatures.pulse_width_ms = pulse_width;
-    currentFeatures.baseline_amplitude = pulseStartVal;
+    currentFeatures.baseline_amplitude = lastPulseStartVal;
     features_ready = true;
 }
