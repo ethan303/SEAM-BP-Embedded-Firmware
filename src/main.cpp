@@ -368,15 +368,15 @@ void task_process(void* param){
                     ppg_950.features_ready = false;
                     ppg_810.features_ready = false;
                     ppg_670.features_ready = false;
-                    ppg_950.currentFeatures.ptt = ppg_950.pulse_midt - curr_ecg_peak_time;
-                    ppg_950.currentFeatures.pat = ppg_950.pulse_st - curr_ecg_peak_time;
+                    ppg_950.currentFeatures.ptt = ppg_950.pulse_midt - curr_ecg_peak_time - 140;
+                    ppg_950.currentFeatures.pat = ppg_950.pulse_st - curr_ecg_peak_time - 140;
                     if(xQueueReceive(FreeFeaturePacketQ_h, &idx, 0)){
                         // Get an index from the pool of free ones if available
                         memcpy(&feature_packets[idx].ecg_feature_packet, &myECG.ECG_Features, sizeof(myECG.ECG_Features));
                         memcpy(&feature_packets[idx].ppg_feature_packet_950, &ppg_950.currentFeatures, sizeof(ppg_950.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_810, &ppg_810.currentFeatures, sizeof(ppg_810.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_670, &ppg_670.currentFeatures, sizeof(ppg_670.currentFeatures));
-                        feature_packets[idx].timestamp_ms = ppg_950.pulse_st;
+                        feature_packets[idx].timestamp_ms = ppg_950.pulse_st - 140;
                         xQueueSend(ReadyFeaturePacketQ_h, &idx, 0); // Send index to transmit data task to signal ready
                     } else {
                         // Empty, so no free ones left, probably offline and overflowed
@@ -384,7 +384,7 @@ void task_process(void* param){
                     }
                 }
             }
-            if(myECG.wf_ready){ // PPG should be ready here as well. We could have some leftover samples but should be handled by next call
+            if(myECG.wf_ready && myECG.rpeak_state == SEARCH_PEAK){ // PPG should be ready here as well. We could have some leftover samples but should be handled by next call
                 Serial.printf("PROCESSING: Sending waveform packet index to transmit task...\n");
                 myECG.wf_ready = false;
                 if(xQueueReceive(FreeWaveformPacketQ_h, &idx, 0)){
