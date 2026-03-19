@@ -67,10 +67,12 @@ public:
 
     uint64_t pulse_endt;
     uint64_t pulse_st;
+    uint64_t prev_pulse_st;
     uint64_t pulse_max;
     uint64_t pulse_height;
     uint64_t pulse_width;
     uint64_t pulse_midt;
+    uint64_t prev_pulse_midt;
     uint64_t ppg_rr_int;
     int32_t ppg_hr;
 

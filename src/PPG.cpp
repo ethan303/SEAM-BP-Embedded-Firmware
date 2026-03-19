@@ -180,7 +180,7 @@ void PPG::detectPeak() {
                 pulse_max = filteredSample[0];
                 
 
-                pulse_height =  pulseStartVal - pulse_max;
+                pulse_height =  (uint64_t)lastPulseStartVal - pulse_max;
                 heartbeat = false;
                 procState = DN_SEARCH;
                 dn_search_count = 0;
@@ -287,7 +287,7 @@ void PPG::detectPeak() {
         case DN_SEARCH:
             dn_search_count++;
             if (dn_search_count <= DN_SEARCH_MAX_SAMPLES) {
-                if (dn_search_count >= 15 && filtDerivative[0] < 0.0 && filtDerivative[1] >= 0.0) {
+                if (dn_search_count >= 8 && filtDerivative[0] < 0.0 && filtDerivative[1] >= 0.0) {
                     dicroticNotchIdx = numSamp;
                     currentFeatures.dn_time = timestamp;
                     dicroticNotchFlag = 50000;
@@ -319,6 +319,6 @@ void PPG::detectPeak() {
 void PPG::collectFeatures() {
     currentFeatures.pulse_height = pulse_height;
     currentFeatures.pulse_width_ms = pulse_width;
-    currentFeatures.baseline_amplitude = lastPulseStartVal;
+    currentFeatures.baseline_amplitude = (uint32_t)lastPulseStartVal;
     features_ready = true;
 }

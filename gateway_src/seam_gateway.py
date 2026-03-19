@@ -101,7 +101,7 @@ class AsyncMqttQThread(QThread):
                 packet.ParseFromString(message.payload)
             except Exception as e:
                 print("MQTT THREAD: Error parsing feature protobuf message")
-            packet_dict = json_format.MessageToDict(packet)
+            packet_dict = json_format.MessageToDict(packet, always_print_fields_with_no_presence=True) # include default values for missing fields (since we may not have all features ready at once)
             print(packet_dict)
             if DEBUG == 1:
                 self.data_signal.emit(packet_dict)

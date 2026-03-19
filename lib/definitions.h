@@ -2,7 +2,7 @@
 #define DEF_H
 
 
-#define DEBUG 1
+#define DEBUG 0
 #define SLEEP 0
 #define PPG_CSV_LOG 0   // Emit CSV to Serial: wavelength,sample_num,timestamp_ms,filtered_value,peak_flag,start_flag,end_flag,dicrotic_notch_flag,derivative,bl_diff
 
