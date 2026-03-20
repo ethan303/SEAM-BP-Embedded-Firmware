@@ -110,6 +110,15 @@ public:
 
     void collectFeatures();
 
+    // ---------- Peak Detection State Machine ----------
+    enum ProcStateECG { 
+        INIT_PPG, 
+        SEARCH_PEAK_PPG, 
+        PEAK_CANDIDATE_PPG,
+        UNSTABLE_PPG,
+        WAKE_PPG,
+        DN_SEARCH
+    } procState;
 
     // Baseline removal variables
 
@@ -146,15 +155,7 @@ float fiveSecWindow[1250];                    // Full 5 second window buffer
 uint16_t fiveSecIndex;                        // current index in 5 second buffer                    
 
 
-    // ---------- Peak Detection State Machine ----------
-    enum ProcStateECG { 
-        INIT_PPG, 
-        SEARCH_PEAK_PPG, 
-        PEAK_CANDIDATE_PPG,
-        UNSTABLE_PPG,
-        WAKE_PPG,
-        DN_SEARCH
-    } procState;
+    
     enum ProcStateECG prevProcState;
 
     uint16_t unstable_good_count = 0;
