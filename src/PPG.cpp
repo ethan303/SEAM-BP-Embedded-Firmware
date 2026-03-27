@@ -317,7 +317,7 @@ void PPG::detectPeak() {
 }
 
 void PPG::collectFeatures() {
-    currentFeatures.pulse_height = pulse_height;
+    currentFeatures.pulse_height = (uint64_t)abs((int64_t)pulse_height);
     currentFeatures.pulse_width_ms = pulse_width;
     currentFeatures.baseline_amplitude = (uint32_t)lastPulseStartVal;
     features_ready = true;

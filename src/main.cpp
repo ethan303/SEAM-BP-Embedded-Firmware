@@ -345,6 +345,9 @@ void task_process(void* param){
         xTaskNotifyGive(bleTask_h);
         xTaskNotifyGive(transmitTask_h);
         ecg_wakeup(); // Powers on ECG
+        ppg_950.procState = PPG::INIT_PPG;
+        ppg_810.procState = PPG::INIT_PPG;
+        ppg_670.procState = PPG::INIT_PPG;
         Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
 
@@ -368,6 +371,7 @@ void task_process(void* param){
                     ppg_950.features_ready = false;
                     ppg_810.features_ready = false;
                     ppg_670.features_ready = false;
+                  //  Serial.printf("previous pulse midt: %llu,\n current ecg peak time: %llu\n, current pulse midt: %llu\n", ppg_950.prev_pulse_midt, curr_ecg_peak_time, ppg_950.pulse_midt);
                     ppg_950.currentFeatures.ptt = ppg_950.pulse_midt - curr_ecg_peak_time - 140;
                     ppg_950.currentFeatures.pat = ppg_950.pulse_st - curr_ecg_peak_time - 140;
                     if(xQueueReceive(FreeFeaturePacketQ_h, &idx, 0)){
@@ -376,6 +380,7 @@ void task_process(void* param){
                         memcpy(&feature_packets[idx].ppg_feature_packet_950, &ppg_950.currentFeatures, sizeof(ppg_950.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_810, &ppg_810.currentFeatures, sizeof(ppg_810.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_670, &ppg_670.currentFeatures, sizeof(ppg_670.currentFeatures));
+                        feature_packets[idx].timestamp_ms = ppg_950.pulse_st - 140;
                         feature_packets[idx].timestamp_ms = ppg_950.pulse_st - 140;
                         xQueueSend(ReadyFeaturePacketQ_h, &idx, 0); // Send index to transmit data task to signal ready
                     } else {
@@ -575,13 +580,13 @@ void task_debug(void* param){
                         curr_ecg_ptime = myECG.curr_abs_peak_time;
                         have_ecg_ptime = true;
                         // CSV for ML: ECG,abs_peak_time,rr_interval_ms,heart_rate,hrv_ms,r_peak_amplitude,baseline_amplitude
-                        Serial.printf("ECG,%llu,%u,%d,%.1f,%u,%lld\n",
-                            myECG.curr_abs_peak_time,
-                            myECG.ECG_Features.rr_interval_ms,
-                            myECG.curr_heart_rate_bpm,
-                            myECG.curr_hrv_ms,
-                            myECG.ECG_Features.r_peak_amplitude,
-                            (long long)myECG.ECG_Features.baseline_amplitude);
+                        // Serial.printf("ECG,%llu,%u,%d,%.1f,%u,%lld\n",
+                        //     myECG.curr_abs_peak_time,
+                        //     myECG.ECG_Features.rr_interval_ms,
+                        //     myECG.curr_heart_rate_bpm,
+                        //     myECG.curr_hrv_ms,
+                        //     myECG.ECG_Features.r_peak_amplitude,
+                        //     (long long)myECG.ECG_Features.baseline_amplitude);
                     }
                 }
             }
@@ -614,12 +619,12 @@ void task_debug(void* param){
                 if (ptt <= 450) { ptt950 = ptt; pat950 = (int64_t)ppg_950.pulse_st - (int64_t)curr_ecg_ptime; }
             }
             ppg_950.features_ready = false;
-            Serial.printf("PPG_950,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_950.pulse_midt, ppg_950.ppg_hr,
-                ppg_950.ppg_rr_int, ppg_950.pulse_st,
-                ppg_950.pulse_midt, ppg_950.pulse_endt,
-                ppg_950.currentFeatures.pulse_height, ppg_950.currentFeatures.pulse_width_ms,
-                (long long)ptt950, (long long)pat950);
+            // Serial.printf("PPG_950,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+            //     ppg_950.pulse_midt, ppg_950.ppg_hr,
+            //     ppg_950.ppg_rr_int, ppg_950.pulse_st,
+            //     ppg_950.pulse_midt, ppg_950.pulse_endt,
+            //     ppg_950.currentFeatures.pulse_height, ppg_950.currentFeatures.pulse_width_ms,
+            //     (long long)ptt950, (long long)pat950);
         }
         if (ppg_810.features_ready){
             int64_t ptt810 = -1, pat810 = -1;
@@ -628,12 +633,12 @@ void task_debug(void* param){
                 if (ptt <= 450) { ptt810 = ptt; pat810 = (int64_t)ppg_810.pulse_st - (int64_t)curr_ecg_ptime; }
             }
             ppg_810.features_ready = false;
-            Serial.printf("PPG_810,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_810.pulse_midt, ppg_810.ppg_hr,
-                ppg_810.ppg_rr_int, ppg_810.pulse_st,
-                ppg_810.pulse_midt, ppg_810.pulse_endt,
-                ppg_810.currentFeatures.pulse_height, ppg_810.currentFeatures.pulse_width_ms,
-                (long long)ptt810, (long long)pat810);
+            // Serial.printf("PPG_810,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+            //     ppg_810.pulse_midt, ppg_810.ppg_hr,
+            //     ppg_810.ppg_rr_int, ppg_810.pulse_st,
+            //     ppg_810.pulse_midt, ppg_810.pulse_endt,
+            //     ppg_810.currentFeatures.pulse_height, ppg_810.currentFeatures.pulse_width_ms,
+            //     (long long)ptt810, (long long)pat810);
         }
         if (ppg_670.features_ready){
             int64_t ptt670 = -1, pat670 = -1;
@@ -642,12 +647,12 @@ void task_debug(void* param){
                 if (ptt <= 450) { ptt670 = ptt; pat670 = (int64_t)ppg_670.pulse_st - (int64_t)curr_ecg_ptime; }
             }
             ppg_670.features_ready = false;
-            Serial.printf("PPG_670,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
-                ppg_670.pulse_midt, ppg_670.ppg_hr,
-                ppg_670.ppg_rr_int, ppg_670.pulse_st,
-                ppg_670.pulse_midt, ppg_670.pulse_endt,
-                ppg_670.currentFeatures.pulse_height, ppg_670.currentFeatures.pulse_width_ms,
-                (long long)ptt670, (long long)pat670);
+            // Serial.printf("PPG_670,%llu,%d,%llu,%llu,%llu,%llu,%llu,%llu,%lld,%lld\n",
+            //     ppg_670.pulse_midt, ppg_670.ppg_hr,
+            //     ppg_670.ppg_rr_int, ppg_670.pulse_st,
+            //     ppg_670.pulse_midt, ppg_670.pulse_endt,
+            //     ppg_670.currentFeatures.pulse_height, ppg_670.currentFeatures.pulse_width_ms,
+            //     (long long)ptt670, (long long)pat670);
         }
         
         //Serial.printf("Total time for task: %d\n", millis() - start_time);
