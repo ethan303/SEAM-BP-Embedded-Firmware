@@ -498,7 +498,8 @@ void task_data_transmit(void* param){
             
             if((xEventGroupGetBits(wifiEvent_h) & WIFI_DATA_TRANSMISSION_BIT) == 0x02){
                 // Else, we need to transmit data
-                mqtt_client.connect("SEAM-BP Device");
+                String clientId = "SEAM-BP-" + String(random(0xffff), HEX);
+                mqtt_client.connect(clientId.c_str());
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 while(uxQueueMessagesWaiting(ReadyFeaturePacketQ_h) > 0 || uxQueueMessagesWaiting(ReadyWaveformPacketQ_h) > 0 || (xEventGroupGetBits(sysEvent_h) & PROCESSING_BIT) == PROCESSING_BIT){
                     if(xQueueReceive(ReadyWaveformPacketQ_h, &pidx, 50)){
@@ -514,6 +515,7 @@ void task_data_transmit(void* param){
                     mqtt_client.loop(); 
                 }
                 mqtt_client.disconnect(); // Force disconnect
+                vTaskDelay(pdMS_TO_TICKS(200));
                 xEventGroupClearBits(wifiEvent_h, WIFI_DATA_TRANSMISSION_BIT);
             }
             WiFi.disconnect(); // Event bit for this task is cleared in WiFi event callback

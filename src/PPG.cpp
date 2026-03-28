@@ -214,6 +214,7 @@ void PPG::detectPeak() {
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                         csvEvent = "MAX_DERIVATIVE";
                         peakFlag = 100000;
+                        Serial.printf("PROCESSING: [PPG] - Peak found!\n");
                         int startIndex = indMaxDiff;
                         int samplesAgoStart = 0;
 

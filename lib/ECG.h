@@ -155,6 +155,9 @@ private:
   int32_t  rp_max_candidate = -99999;
   uint32_t rp_max_candidate_time = 0;
   int32_t  rp_det = 0;
+  /** Valid entries in rr_ints[0 .. rr_int_count-1] for running RR average in SEARCH_PEAK. Set from LEARNING n_intervals. */
+  uint32_t rr_int_count = 0;
+
 
   bool skip_first_peak = false; // Set after LEARNING/UNSTABLE/WAKE exit; first peak anchors only
 

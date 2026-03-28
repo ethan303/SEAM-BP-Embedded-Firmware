@@ -160,7 +160,8 @@ int32_t ECG::detect_rpeak() {
             rp_avg_sample += rp_z[0]; // Accumulate sum for avg calculation
             if(init_counter >= 4*FS_L){ // Finished running initial threshold phase (3s)
                 rp_avg_sample /= 3*FS_L; // Average
-                rp_initial_threshold = (rp_max_sample - rp_avg_sample)/2 + rp_avg_sample; 
+                rp_initial_threshold = (rp_max_sample - rp_avg_sample)/2 + rp_avg_sample;
+                rr_int_count = 0; // RR history for SEARCH_PEAK; filled again at end of LEARNING
                 rpeak_state = LEARNING;
                 #if DEBUG == 1
                 // Serial.printf("[ECG DEBUG] INIT -> LEARNING | maxSamp=%d | avgSamp=%lld | initThreshold=%d\n",
@@ -198,7 +199,7 @@ int32_t ECG::detect_rpeak() {
             }
             OldSlopeRise = NewSlopeRise;
             if(init_counter >= 5*FS_L + 4*FS_L){ // End of 2s period (we might shorten this for the bottle)
-                if(rp_num_init_peaks >= 2 && rp_num_false_peaks >= 1){ // Need div by 0 protection
+                if(rp_num_init_peaks >= 2){ // Need div by 0 protection
                     // Now calculate noise, signal and peak thresholds as well as rr thresholds
                     // IMPORTANT: WE WILL HAVE N-1 RR INTERVALS, NOT N
                     int temp = 0;
@@ -211,9 +212,10 @@ int32_t ECG::detect_rpeak() {
                         avg_rr += rr_ints[i];
                     }
                     temp += rp_buf[n_peaks-1].peak_val; // Add last peak val (edge case)
-                    avg_rr /= n_intervals; // Average RR interval over n_intervals
+                    avg_rr /= (int)n_intervals; // Average only over intervals we actually have
+                    rr_int_count = n_intervals; // So SEARCH_PEAK averages over a full window, not RP_LENGTH garbage
 
-                    npkf = rp_noise_estimate/rp_num_false_peaks;  // Use actual count (no cap here since not indexed)
+                    npkf = (rp_num_false_peaks >= 1) ? rp_noise_estimate/rp_num_false_peaks : 0;  // Use actual count (no cap here since not indexed)
                     spkf = temp/n_peaks;                    // Use capped count (only that many in rp_buf)
                     peakf = npkf + (spkf-npkf) * 0.5f;
                     if (avg_rr <= 0) avg_rr = (int)FS_L;
@@ -226,7 +228,8 @@ int32_t ECG::detect_rpeak() {
                         rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     }
                 } else {
-                    // No peaks or false peaks, use safe defaults here!
+                    // No peaks for threshold learning, use safe defaults here
+                    rr_int_count = 0; // No valid rr_ints[] from this session
                     Serial.printf("PROCESSING: [ECG] - No peaks or false peaks, using safe defaults\n");
                     npkf = (rp_noise_estimate > 0 && rp_num_false_peaks > 0) ? (rp_noise_estimate/rp_num_false_peaks) : 0;
                     spkf = rp_initial_threshold;
@@ -267,8 +270,9 @@ int32_t ECG::detect_rpeak() {
                 if (no_valid_candidate) {
                     // This is extra protection here, we ideally shouldn't ever be in this state...
                     int avg_rr = 0;
-                    for (int i = 0; i < RP_LENGTH; i++) avg_rr += rr_ints[i];
-                    avg_rr /= RP_LENGTH;
+                    int divisor = (rr_int_count == 0) ? 1 : rr_int_count;
+                    for (int i = 0; i < divisor; i++) avg_rr += rr_ints[i];
+                    avg_rr /= divisor;
                     if (avg_rr <= 0) avg_rr = (int)FS_L;
                     if (avg_rr > (int)(1.5f * FS_L)) avg_rr = (int)(1.5f * FS_L);  // cap ~45 BPM
                     rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
@@ -276,6 +280,7 @@ int32_t ECG::detect_rpeak() {
                     rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                     rp_max_candidate = -99999;
                     rp_max_candidate_time = 0;
+                    Serial.printf("PROCESSING: [ECG] - No candidate\n");
                     #if DEBUG == 1
                     // Serial.printf("[ECG DEBUG] No candidate: advance window only. rr_low=%lu rr_high=%lu rr_missed=%lu\n", rr_low, rr_high, rr_missed);
                     #endif
@@ -290,16 +295,21 @@ int32_t ECG::detect_rpeak() {
                     rp_buf[0].peak_time = rp_max_candidate_time;
                     rr_ints[0] = (int32_t)(rp_buf[0].peak_time - rp_buf[1].peak_time);
                     RR_int = (uint16_t)rr_ints[0];
+                    if (rr_int_count < RP_LENGTH) {
+                        rr_int_count++;
+                    }
                     uint32_t missed_offset = nsamp_ds - rp_max_candidate_time;
 
                     int avg_rr = 0;
                     int avg_rr_val = 0;
-                    for(int i = 1; i < RP_LENGTH; i++){
+                    int n_prev = (int)rr_int_count - 1; // intervals rr_ints[1..rr_int_count-1]
+                    if (n_prev < 1) n_prev = 1;
+                    for(int i = 1; i < (int)rr_int_count; i++){
                         avg_rr += rr_ints[i];
                         avg_rr_val += rp_buf[i].peak_val;
                     }
-                    avg_rr /= (RP_LENGTH - 1);
-                    avg_rr_val /= (RP_LENGTH - 1);
+                    avg_rr /= n_prev;
+                    avg_rr_val /= n_prev;
                     if (avg_rr <= 0) avg_rr = (int)FS_L;
                     if (avg_rr > (int)(1.5f * FS_L)) avg_rr = (int)(1.5f * FS_L);
 
@@ -349,9 +359,10 @@ int32_t ECG::detect_rpeak() {
                             // Serial.printf("Raw RR INT: %d\n", RR_int);
                             // Reject if RR outside 45–200 BPM (samples: 60 = 200 BPM, 267 = 45 BPM); store as candidate for missed-peak path
                             // Though, don't skip this if this is a first peak, we want to sync back up with the heartbeats
-                            if (RR_int <= (uint32_t)((60000/130) * FS_L / 1000) || RR_int >= (uint32_t)((60000/45) * FS_L / 1000) && !skip_first_peak) {
+                            if ((RR_int <= (uint32_t)((60000/130) * FS_L / 1000)) || (RR_int >= (uint32_t)((60000/45) * FS_L / 1000)) && !skip_first_peak) {
                                 if (rp_z[1] > rp_max_candidate) { rp_max_candidate = rp_z[1]; rp_max_candidate_time = nsamp_ds; }
-                                Serial.printf("Rejecting out of range peak\n");
+                                Serial.printf("PROCESSING: [ECG] - Rejecting out of range peak\n");
+                                prev_rpeak_state = rpeak_state; // Store current into previous
                                 rpeak_state = UNSTABLE; // Also unstable when we see a bad BPM or RR interval
                                 bad_rr = true;
                                 return 0;
@@ -363,8 +374,13 @@ int32_t ECG::detect_rpeak() {
                                 rp_buf[0].peak_time = nsamp_ds;
 
                                 int avg_rr = 0;
-                                for(int i = 0; i < RP_LENGTH; i++) avg_rr += rr_ints[i];
-                                avg_rr /= RP_LENGTH;
+                                uint32_t n_rr = rr_int_count; // We shouldn't have any rr_ints right now
+                                if (n_rr == 0) {
+                                    avg_rr = (int)FS_L;
+                                } else {
+                                    for(uint32_t i = 0; i < n_rr; i++) avg_rr += rr_ints[i];
+                                    avg_rr /= (int)n_rr;
+                                }
                                 if(avg_rr <= 0) avg_rr = (int)FS_L;
 
                                 rr_low = nsamp_ds + (uint32_t)(0.7f * avg_rr);
@@ -388,10 +404,11 @@ int32_t ECG::detect_rpeak() {
                                     rr_ints[i] = rr_ints[i-1];
                                 }
                                 rr_ints[0] = RR_int;
-                                for(int i = 0; i < RP_LENGTH; i++){
+                                if(rr_int_count < RP_LENGTH) { rr_int_count++; }
+                                for(int i = 0; i < rr_int_count; i++){
                                     avg_rr += rr_ints[i];
                                 }
-                                avg_rr /= RP_LENGTH;
+                                avg_rr /= rr_int_count;
 
                                 // Now update window variables (next expected peak window)
                                 rr_low = nsamp_ds + (uint64_t)(0.7 * avg_rr);
@@ -514,6 +531,7 @@ int32_t ECG::detect_rpeak() {
             window_wait = false;
             n_baseline = 0;
             sum_baseline = 0;
+            rr_int_count = 0;
             Serial.printf("PROCESSING: [ECG] Woke up from sleep, resetting state machine\n");
         break;
     }
