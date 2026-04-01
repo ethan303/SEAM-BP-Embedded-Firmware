@@ -213,7 +213,7 @@ void PPG::detectPeak() {
                     if (timeSinceLastMaxDiff >= MIN_PEAK_INTERVAL_SAMPLES || lastindMaxDiff == 0) {
                         csvEvent = "MAX_DERIVATIVE";
                         peakFlag = 100000;
-                        Serial.printf("PROCESSING: [PPG] - Peak found!\n");
+                       //Serial.printf("PROCESSING: [PPG] - Peak found!\n");
                         int startIndex = indMaxDiff;
                         int samplesAgoStart = 0;
 
@@ -320,4 +320,6 @@ void PPG::collectFeatures() {
     currentFeatures.pulse_width_ms = pulse_width;
     currentFeatures.baseline_amplitude = (uint32_t)lastPulseStartVal;
     features_ready = true;
+    // int wavelength = atoi(label);
+    // Serial.printf("[%d] features ready.\n", wavelength);
 }

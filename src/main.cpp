@@ -358,6 +358,7 @@ void task_process(void* param){
                     myECG.ecg_features_ready = false;
                     curr_ecg_peak_time = myECG.curr_abs_peak_time;
                     have_ecg_peak = true;
+                    Serial.printf("have_ecg_peak set true.\n");
                 }
             }
 
@@ -366,14 +367,16 @@ void task_process(void* param){
                 ppg_810.update(ppg_sample.wl_810_val);
                 ppg_950.update(ppg_sample.wl_950_val);
                 all_features_ready = (ppg_670.features_ready && ppg_810.features_ready && ppg_950.features_ready);
+                //Serial.printf("All features ready? %s\n", (all_features_ready) ? "Yes" : "No");
                 int64_t dt = (int64_t)ppg_950.pulse_midt - (int64_t)curr_ecg_peak_time;
-                if(all_features_ready && have_ecg_peak && (dt < 0)){
-                    Serial.printf("PROCESSING: Invalid PTT, clearing and continuing\n");
-                    have_ecg_peak = false;
-                    ppg_950.features_ready = false;
-                    ppg_810.features_ready = false;
-                    ppg_670.features_ready = false;
-                }
+                Serial.printf("Current dt: %d\n", dt);
+                // if(all_features_ready && have_ecg_peak){
+                //     Serial.printf("PROCESSING: Invalid PTT, clearing and continuing\n");
+                //     have_ecg_peak = false;
+                //     ppg_950.features_ready = false;
+                //     ppg_810.features_ready = false;
+                //     ppg_670.features_ready = false;
+                // }
                 
                 if (all_features_ready && have_ecg_peak && (dt < 700) && (dt >= 0)) {
                     // All PPG features ready and ECG peak available; PTT window for this heartbeat
@@ -405,7 +408,7 @@ void task_process(void* param){
                 }
             }
             if(myECG.wf_ready && myECG.rpeak_state == SEARCH_PEAK){ // PPG should be ready here as well. We could have some leftover samples but should be handled by next call
-                Serial.printf("PROCESSING: Sending waveform packet index to transmit task...\n");
+                //Serial.printf("PROCESSING: Sending waveform packet index to transmit task...\n");
                 myECG.wf_ready = false;
                 if(xQueueReceive(FreeWaveformPacketQ_h, &idx, 0)){
                     memcpy(&waveform_packets[idx].ecg_transmit_buffer, &myECG.rp_x, sizeof(myECG.rp_x));

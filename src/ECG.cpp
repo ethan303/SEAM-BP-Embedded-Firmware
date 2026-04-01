@@ -484,7 +484,7 @@ int32_t ECG::detect_rpeak() {
                     if(bad_rr){
                         bad_rr = false;
                         uint32_t avg_rr = (uint32_t)FS_L;
-                        rr_low = nsamp_ds;
+                        rr_low = nsamp_ds + (uint32_t)(0.3f * avg_rr);
                         rr_high = nsamp_ds + (uint32_t)(1.3f * avg_rr);
                         rr_missed = nsamp_ds + (uint32_t)(1.6f * avg_rr);
                         skip_first_peak = true;
@@ -582,6 +582,7 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     // ALL FEATURES EXTRACTED
     // Send over BLE beacon (given that BLE task awake)
     // Form BLE data packet
+    ecg_features_ready = true;
     ecg_ble_packet.packet_type = BLE_ECG;
     ecg_ble_packet.hr = curr_heart_rate_bpm;
     ecg_ble_packet.hrv = curr_hrv_ms;
