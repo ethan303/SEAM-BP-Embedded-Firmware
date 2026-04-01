@@ -46,7 +46,38 @@ class AsyncMqttQThread(QThread):
         self.broker = broker
         self.port = port
         self._loop: asyncio.AbstractEventLoop | None = None
-        self.endpoint_data = {}
+        self.endpoint_data = { 
+            "inputs": {
+                "pleth_1": [],
+                "pleth_2": [],
+                "pleth_3": [],
+                "ecg": [],
+                "beat_features": {
+                # will add features here as we get them, will send whatever we have when waveforms are ready
+                "rr_interval": [],
+                "r_peak_amplitude": [],
+                "ecg_baseline": [],
+                "pleth_1_ph": [],
+                "pleth_1_pw": [],
+                "pleth_1_pat": [],
+                "pleth_1_ptt": [],
+                "pleth_1_dn" : [],
+                "pleth_1_ppg_baseline": [],
+                "pleth_2_ph": [],
+                "pleth_2_pw": [],
+                "pleth_2_pat": [],
+                "pleth_2_ptt": [],
+                "pleth_2_dn" : [],
+                "pleth_2_ppg_baseline": [],
+                "pleth_3_ph": [],
+                "pleth_3_pw": [],
+                "pleth_3_pat": [],
+                "pleth_3_ptt": [],
+                "pleth_3_dn" : [],
+                "pleth_3_ppg_baseline": []
+                }
+            }
+        }
 
     def run(self):
         if sys.platform == "win32":
@@ -78,20 +109,25 @@ class AsyncMqttQThread(QThread):
             except Exception as e:
                 print("MQTT THREAD: Error parsing waveform protobuf message")
             packet_dict = json_format.MessageToDict(packet)
+            #print(packet_dict)
             if DEBUG == 1: # Only send to UI window if we are in a debug build
                 self.data_signal.emit(packet_dict)
                 pass
             else:
                 print("MQTT THREAD: Saving SeamWaveformPacket for transmission with endpoints...")
                 # Append new data from protobuf packet (reverse since backwards on our device and how we transmit)
-                self.endpoint_data["inputs"]["pleth_1"].extend(packet_dict["ppgTransmitBuffer950"].reverse())
-                self.endpoint_data["inputs"]["pleth_2"].extend(packet_dict["ppgTransmitBuffer810"].reverse())
-                self.endpoint_data["inputs"]["pleth_2"].extend(packet_dict["ppgTransmitBuffer670"].reverse())
-                self.endpoint_data["inputs"]["ecg"].extend(packet_dict["ecgTransmitBuffer"].reverse())
+                float_waveform_950 = [float(x) for x in reversed(packet_dict["ppgTransmitBuffer950"])]
+                float_waveform_810 = [float(x) for x in reversed(packet_dict["ppgTransmitBuffer810"])]
+                float_waveform_670 = [float(x) for x in reversed(packet_dict["ppgTransmitBuffer670"])]
+                float_waveform_ecg = [float(x) for x in reversed(packet_dict["ecgTransmitBuffer"])]
+                self.endpoint_data["inputs"]["pleth_1"].extend(float_waveform_950)
+                self.endpoint_data["inputs"]["pleth_2"].extend(float_waveform_810)
+                self.endpoint_data["inputs"]["pleth_3"].extend(float_waveform_670)
+                self.endpoint_data["inputs"]["ecg"].extend(float_waveform_ecg)
                 # End of endpoint window?
-                if len(self.endpoint_data["inputs"]["pleth_1"]) == 1000: # In same packet, so all others should be same
+                if len(self.endpoint_data["inputs"]["pleth_1"]) == 1000: # In same packet, so all others should be same 
                     print("MQTT THREAD: Waveform data ready, assembling endpoint data")
-                    #self._endpoint_send()
+                    self._endpoint_send()
 
 
         if message.topic.matches(TOPIC_SEAM_FEATURES):
@@ -102,12 +138,33 @@ class AsyncMqttQThread(QThread):
             except Exception as e:
                 print("MQTT THREAD: Error parsing feature protobuf message")
             packet_dict = json_format.MessageToDict(packet, always_print_fields_with_no_presence=True) # include default values for missing fields (since we may not have all features ready at once)
-            print(packet_dict)
+            print(f"MQTT THREAD: Received FEATURES -> BPM: {60000/int(packet_dict["ecgFeaturePacket"]["rrIntervalMs"]):.1f}", )
             if DEBUG == 1:
                 self.data_signal.emit(packet_dict)
             else:
                 print("MQTT THREAD: Saving SeamFeaturePacket for transmission with endpoints...")
                 # TODO: add features append here, will send whatever we have when the waveforms are ready
+                self.endpoint_data["inputs"]["beat_features"]["rr_interval"].append(float(packet_dict["ecgFeaturePacket"]["rrIntervalMs"]))
+                self.endpoint_data["inputs"]["beat_features"]["r_peak_amplitude"].append(float(packet_dict["ecgFeaturePacket"]["rPeakAmplitude"]))
+                self.endpoint_data["inputs"]["beat_features"]["ecg_baseline"].append(float(packet_dict["ecgFeaturePacket"]["baselineAmplitude"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_ph"].append(float(packet_dict["ppgFeaturePacket950"]["pulseHeight"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_pw"].append(float(packet_dict["ppgFeaturePacket950"]["pulseWidthMs"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_pat"].append(float(packet_dict["ppgFeaturePacket950"]["pat"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_ptt"].append(float(packet_dict["ppgFeaturePacket950"]["ptt"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_dn"].append(float(packet_dict["ppgFeaturePacket950"]["dnTime"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_1_ppg_baseline"].append(float(packet_dict["ppgFeaturePacket950"]["baselineAmplitude"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_ph"].append(float(packet_dict["ppgFeaturePacket810"]["pulseHeight"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_pw"].append(float(packet_dict["ppgFeaturePacket810"]["pulseWidthMs"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_pat"].append(float(packet_dict["ppgFeaturePacket810"]["pat"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_ptt"].append(float(packet_dict["ppgFeaturePacket810"]["ptt"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_dn"].append(float(packet_dict["ppgFeaturePacket810"]["dnTime"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_2_ppg_baseline"].append(float(packet_dict["ppgFeaturePacket810"]["baselineAmplitude"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_ph"].append(float(packet_dict["ppgFeaturePacket670"]["pulseHeight"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_pw"].append(float(packet_dict["ppgFeaturePacket670"]["pulseWidthMs"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_pat"].append(float(packet_dict["ppgFeaturePacket670"]["pat"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_ptt"].append(float(packet_dict["ppgFeaturePacket670"]["ptt"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_dn"].append(float(packet_dict["ppgFeaturePacket670"]["dnTime"]))
+                self.endpoint_data["inputs"]["beat_features"]["pleth_3_ppg_baseline"].append(float(packet_dict["ppgFeaturePacket670"]["baselineAmplitude"]))
         
 
     def _endpoint_send(self):
@@ -115,12 +172,54 @@ class AsyncMqttQThread(QThread):
             Each transmission with endpoint needs 10 waveform packets
             and however many feature packets it is for the heartbeats in the window
         '''
-        response = requests.post(ML_ENDPOINT, json=self.endpoint_data, verify=CA_CERT_PATH)
-        print(response.status_code)
-        self.endpoint_data.clear() # clear for next window
-
-
+        header = {"Content-Type": "application/json"}
+        print("Length of ECG vector: ", len(self.endpoint_data["inputs"]["ecg"]))
+        print("Length of PPG1 vector: ", len(self.endpoint_data["inputs"]["pleth_1"]))
+        print("Length of PPG2 vector: ", len(self.endpoint_data["inputs"]["pleth_2"]))
+        print("Length of PPG3 vector: ", len(self.endpoint_data["inputs"]["pleth_3"]))
+        print("Length of features vectors (should all be same): ", len(self.endpoint_data["inputs"]["beat_features"]["rr_interval"]))
+        print("Length of features vectors (should all be same): ", len(self.endpoint_data["inputs"]["beat_features"]["r_peak_amplitude"]))
+        print("Length of features vectors (should all be same): ", len(self.endpoint_data["inputs"]["beat_features"]["ecg_baseline"]))
+        print("Length of features vectors (should all be same): ", len(self.endpoint_data["inputs"]["beat_features"]["pleth_1_ph"]))
+        print("Length of features vectors (should all be same): ", len(self.endpoint_data["inputs"]["beat_features"]["pleth_1_pw"]))
+        json_data = json.dumps(self.endpoint_data)
+        #print(json_data)
+        response = requests.post(url=ML_ENDPOINT, data=json_data, headers=header, verify=True)
         
+        print(f"Status code: {response}")
+
+        self.endpoint_data = {
+            "inputs": {
+                "pleth_1": [],
+                "pleth_2": [],
+                "pleth_3": [],
+                "ecg": [],
+                "beat_features": {
+                    # will add features here as we get them, will send whatever we have when waveforms are ready
+                    "rr_interval": [],
+                    "r_peak_amplitude": [],
+                    "ecg_baseline": [],
+                    "pleth_1_ph": [],
+                    "pleth_1_pw": [],
+                    "pleth_1_pat": [],
+                    "pleth_1_ptt": [],
+                    "pleth_1_dn" : [],
+                    "pleth_1_ppg_baseline": [],
+                    "pleth_2_ph": [],
+                    "pleth_2_pw": [],
+                    "pleth_2_pat": [],
+                    "pleth_2_ptt": [],
+                    "pleth_2_dn" : [],
+                    "pleth_2_ppg_baseline": [],
+                    "pleth_3_ph": [],
+                    "pleth_3_pw": [],
+                    "pleth_3_pat": [],
+                    "pleth_3_ptt": [],
+                    "pleth_3_dn" : [],
+                    "pleth_3_ppg_baseline": []
+                }
+            }
+        }   
 
 if __name__ == "__main__":
     try:

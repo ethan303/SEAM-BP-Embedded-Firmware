@@ -29,7 +29,7 @@ void ECG::begin() {
 }
 
 void ECG::update(int32_t incoming_sample) {
-   
+    static bool toggle = true;
     raw_sample = incoming_sample;
     nsamp++;
     firFilter(raw_sample); // LPF for 1kHz oversampled data
@@ -51,6 +51,12 @@ void ECG::update(int32_t incoming_sample) {
                 window_wait = false;
                 get_transmission_window(); // Populate transmission buffer with data!
                 ecg_features_ready = true;
+            }
+            switch(rpeak_state){
+                case INIT:          if(nsamp_ds % 50 == 0) { digitalWrite(LED_BUILTIN, toggle); toggle = !toggle; } break;
+                case LEARNING:      if(nsamp_ds % 100 == 0) { digitalWrite(LED_BUILTIN, toggle); toggle = !toggle; } break;
+                case SEARCH_PEAK:   if(nsamp_ds % 250 == 0) { digitalWrite(LED_BUILTIN, toggle); toggle = !toggle; } break;
+                case UNSTABLE:      if(nsamp_ds % 25 == 0) { digitalWrite(LED_BUILTIN, toggle); toggle = !toggle; } break;
             }
         }
 
@@ -572,18 +578,6 @@ void ECG::extract_features(uint16_t rr_int, uint32_t true_peak_index){
     // Serial.printf("Baseline Amplitude: %d\n", ECG_Features.baseline_amplitude);
     // Serial.printf("Heart Rate (bpm): %d\n", ECG_Features.heart_rate);
     // Serial.printf("Heart Rate Variability (ms): %.1f\n", ECG_Features.hrv_ms);
-    
-    // Need to wait a bit until true peak index is atleast 100 samples to get half a second before (full window 1s)
-    // This is primarily for missed case.
-    if(true_peak_index > 100){
-        get_transmission_window(); // populates window for transmission
-        ecg_features_ready = true;
-    } else {
-        //Serial.printf("PROCESSING: [ECG] Not enough samples to get window now, waiting...\n");
-        nsamp_target = nsamp_ds + (100 - true_peak_index); // Sample count that we are ready?
-        window_wait = true;
-    }
-    
 
     // ALL FEATURES EXTRACTED
     // Send over BLE beacon (given that BLE task awake)

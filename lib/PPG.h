@@ -75,6 +75,7 @@ public:
     uint64_t prev_pulse_midt;
     uint64_t ppg_rr_int;
     int32_t ppg_hr;
+    uint64_t pulseStartTime;
 
 
 

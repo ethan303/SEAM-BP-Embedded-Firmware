@@ -184,9 +184,8 @@ void PPG::detectPeak() {
                 heartbeat = false;
                 procState = DN_SEARCH;
                 dn_search_count = 0;
-                csvEvent = "PULSE_MAX";  
-                
-        } 
+                csvEvent = "PULSE_MAX";         
+            } 
         // Detect maximum slope
         if (filtDerivative[0] <= PPG_DER_THRESHOLD && filtDerivative[1] >= PPG_DER_THRESHOLD) {
                 indMaxDiff = numSamp;
@@ -228,14 +227,13 @@ void PPG::detectPeak() {
                             }
                         }
 
-                        uint64_t pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
-
-                        // Complete PREVIOUS pulse: end = this pulse's start    
-                        // pulse width = pulse start(n) - pulse start(n-1), width for pulse n-1 
+                        pulseStartTime = historyTimestamps[(historyWriteIndex - samplesAgoStart - 1 + HISTORY_BUFFER_SIZE) % HISTORY_BUFFER_SIZE];
+                        // Complete PREVIOUS pulse: end = this pulse's start
+                        // pulse width = pulse start(n) - pulse start(n-1), width for pulse n-1
                         if (lastPulseStartTime != 0) {
                             pulse_width = pulseStartTime - lastPulseStartTime;
                             if (numSamp - startIndex < CSV_BUF_SIZE)
-                                csvBuf[startIndex % CSV_BUF_SIZE].endFlag = 100000;     // end for pulse n-1 
+                                csvBuf[startIndex % CSV_BUF_SIZE].endFlag = 100000;     // end for pulse n-1
                             collectFeatures();  // features for pulse n - 1
                         }
 
@@ -290,7 +288,7 @@ void PPG::detectPeak() {
             if (dn_search_count <= DN_SEARCH_MAX_SAMPLES) {
                 if (dn_search_count >= 8 && filtDerivative[0] < 0.0 && filtDerivative[1] >= 0.0) {
                     dicroticNotchIdx = numSamp;
-                    currentFeatures.dn_time = timestamp;
+                    currentFeatures.dn_time = timestamp - pulseStartTime;
                     dicroticNotchFlag = 50000;
                     csvBuf[numSamp % CSV_BUF_SIZE].dicroticNotchFlag = 50000;
                     procState = SEARCH_PEAK_PPG;

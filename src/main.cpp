@@ -339,7 +339,6 @@ void task_process(void* param){
         // Debounce to see if this was an actual touch
         vTaskDelay(pdMS_TO_TICKS(250));
         if(digitalRead(PIN_LOP) || digitalRead(PIN_LON)){ continue; }// Kill this iteration if either are high (not touching)
-        digitalWrite(LED_BUILTIN, HIGH);
         xEventGroupSetBits(sysEvent_h, PROCESSING_BIT); // Let task_manager know we're running and to wait on us
         xEventGroupSetBits(wifiEvent_h, WIFI_DATA_TRANSMISSION_BIT);
         xTaskNotifyGive(bleTask_h);
@@ -348,6 +347,8 @@ void task_process(void* param){
         ppg_950.procState = PPG::INIT_PPG;
         ppg_810.procState = PPG::INIT_PPG;
         ppg_670.procState = PPG::INIT_PPG;
+        have_ecg_peak = false;
+
         Serial.printf("PROCESSING: Processing wake-up, acquiring and running sensors...\n");
         while(1){ // Inner forever loop, ends if ECG LOD is detected or PPG PROX back to normal mode (poll those registers)
 
@@ -365,15 +366,26 @@ void task_process(void* param){
                 ppg_810.update(ppg_sample.wl_810_val);
                 ppg_950.update(ppg_sample.wl_950_val);
                 all_features_ready = (ppg_670.features_ready && ppg_810.features_ready && ppg_950.features_ready);
-                if (all_features_ready && have_ecg_peak && ((ppg_950.pulse_midt - curr_ecg_peak_time) < 700)) {
-                    // All PPG features ready and ECG peak available; PTT window 0–500 ms for this heartbeat
-                    Serial.printf("PROCESSING: All features ready, assembling packet and sending...\n");
+                int64_t dt = (int64_t)ppg_950.pulse_midt - (int64_t)curr_ecg_peak_time;
+                if(all_features_ready && have_ecg_peak && (dt < 0)){
+                    Serial.printf("PROCESSING: Invalid PTT, clearing and continuing\n");
+                    have_ecg_peak = false;
                     ppg_950.features_ready = false;
                     ppg_810.features_ready = false;
                     ppg_670.features_ready = false;
+                }
+                
+                if (all_features_ready && have_ecg_peak && (dt < 700) && (dt >= 0)) {
+                    // All PPG features ready and ECG peak available; PTT window for this heartbeat
+                    Serial.printf("PROCESSING: All features ready, assembling packet and sending...\n");
                   //  Serial.printf("previous pulse midt: %llu,\n current ecg peak time: %llu\n, current pulse midt: %llu\n", ppg_950.prev_pulse_midt, curr_ecg_peak_time, ppg_950.pulse_midt);
                     ppg_950.currentFeatures.ptt = ppg_950.pulse_midt - curr_ecg_peak_time - 140;
                     ppg_950.currentFeatures.pat = ppg_950.pulse_st - curr_ecg_peak_time - 140;
+                    ppg_810.currentFeatures.ptt = ppg_810.pulse_midt - curr_ecg_peak_time - 140;
+                    ppg_810.currentFeatures.pat = ppg_810.pulse_st - curr_ecg_peak_time - 140;
+                    ppg_670.currentFeatures.ptt = ppg_670.pulse_midt - curr_ecg_peak_time - 140;
+                    ppg_670.currentFeatures.pat = ppg_670.pulse_st - curr_ecg_peak_time - 140;
+                    Serial.printf("PROCESSING: PPG DN_TIME 950 -> %d\n", ppg_950.currentFeatures.dn_time);
                     if(xQueueReceive(FreeFeaturePacketQ_h, &idx, 0)){
                         // Get an index from the pool of free ones if available
                         memcpy(&feature_packets[idx].ecg_feature_packet, &myECG.ECG_Features, sizeof(myECG.ECG_Features));
@@ -381,10 +393,13 @@ void task_process(void* param){
                         memcpy(&feature_packets[idx].ppg_feature_packet_810, &ppg_810.currentFeatures, sizeof(ppg_810.currentFeatures));
                         memcpy(&feature_packets[idx].ppg_feature_packet_670, &ppg_670.currentFeatures, sizeof(ppg_670.currentFeatures));
                         feature_packets[idx].timestamp_ms = ppg_950.pulse_st - 140;
-                        feature_packets[idx].timestamp_ms = ppg_950.pulse_st - 140;
                         xQueueSend(ReadyFeaturePacketQ_h, &idx, 0); // Send index to transmit data task to signal ready
+                        have_ecg_peak = false;
+                        ppg_950.features_ready = false;
+                        ppg_810.features_ready = false;
+                        ppg_670.features_ready = false;
                     } else {
-                        // Empty, so no free ones left, probably offline and overflowed
+                        Serial.printf("PROCESSING: FreeFeaturePacket pool full, keeping fusion flags for retry\n");
                         // TODO: Implement popping an index from ReadyFeaturePacketQueue_h for circular implementation
                     }
                 }
@@ -417,9 +432,9 @@ void task_process(void* param){
         }
         // Here, notify task manager that we're done (Event bit clear)
         ecg_sleep();
-        xQueueReset(ecgQueue_h); // Flush ECG queue
+        xQueueReset(ecgQueue_h);        // Flush Queues
+        xQueueReset(ppgFrameQueue_h);
         digitalWrite(LED_BUILTIN, LOW);
-        // Wake up the transmit task
         xEventGroupClearBits(sysEvent_h, PROCESSING_BIT); // set xEventBit to 0 (signal to task_manager that we're done)
     }
 }
