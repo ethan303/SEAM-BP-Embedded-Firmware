@@ -183,6 +183,7 @@ void setup(){
     WiFi.onEvent(wifi_event_handler); // Connect event handler
     mqtt_client.setServer(broker_id, broker_port);
     mqtt_client.setBufferSize(4096); // Try larger mqtt buffer size!
+    setCpuFrequencyMhz(80);
     ble_init();
     gpio_init();
     configTime((-5*3600), 0, ntpServer);
@@ -303,19 +304,23 @@ void task_manager(void* param){
         time_next_event = Manager.get_time_until_next_event();
         if(time_next_event >= TICKLESS_THRESHOLD_MS){ // We have enough time before the next event to go to sleep
             Serial.printf("TASK MANAGER: Powering down sensors and going to \"sleep\"\n\n\n");
+            WiFi.mode(WIFI_OFF);
             digitalWrite(LED_BUILTIN, LOW);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
                 esp_light_sleep_start();
             #endif
+            WiFi.mode(WIFI_STA);
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else if(time_next_event <= TICKLESS_THRESHOLD_MS && time_next_event > 0){
             Serial.printf("TASK MANAGER: Not long enough to go asleep, so we'll just stay awake\n\n");
             digitalWrite(LED_BUILTIN, LOW);
+            WiFi.mode(WIFI_OFF);
             #if SLEEP
                 esp_sleep_enable_timer_wakeup(time_next_event*1000); // Convert to us
                 esp_light_sleep_start();
             #endif
+            WiFi.mode(WIFI_STA);
             vTaskDelay(pdMS_TO_TICKS(time_next_event));
         } else { 
             // Serial.printf("TASK MANAGER: Tasks overdue! Relooping task manager!\n");  
@@ -367,9 +372,9 @@ void task_process(void* param){
                 ppg_810.update(ppg_sample.wl_810_val);
                 ppg_950.update(ppg_sample.wl_950_val);
                 all_features_ready = (ppg_670.features_ready && ppg_810.features_ready && ppg_950.features_ready);
-                //Serial.printf("All features ready? %s\n", (all_features_ready) ? "Yes" : "No");
+                // Serial.printf("All features ready? %s\n", (all_features_ready) ? "Yes" : "No");
                 int64_t dt = (int64_t)ppg_950.pulse_midt - (int64_t)curr_ecg_peak_time;
-                Serial.printf("Current dt: %d\n", dt);
+                // Serial.printf("Current dt: %d\n", dt);
                 // if(all_features_ready && have_ecg_peak){
                 //     Serial.printf("PROCESSING: Invalid PTT, clearing and continuing\n");
                 //     have_ecg_peak = false;
@@ -455,6 +460,7 @@ void task_ble(void* param){
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // Block here until awoken by processing or housekeeping task
         xEventGroupSetBits(sysEvent_h, BLE_BIT); // Let task_manager know we're running
         // Serial.printf("BLE TASK: Task awake, advertising and receiving data packets...\n");
+        NimBLEDevice::init("SEAM-BP Sensor");
         advertising->start(); // Start advertising
         while(1){
             xEventBits = xEventGroupGetBits(sysEvent_h);
@@ -491,6 +497,7 @@ void task_ble(void* param){
         // Stop advertising, close connection when processing task is done
         Serial.printf("BLE TASK: Processing task complete, stopping advertising...\n");
         advertising->stop();
+        NimBLEDevice::deinit(false);
         xEventGroupClearBits(sysEvent_h, BLE_BIT);
     }
 }
@@ -876,6 +883,7 @@ void ble_init(){
     advertising->setMinInterval(200);
     advertising->setMaxInterval(400);
     //advertising->start();
+    NimBLEDevice::deinit(false);
     // Serial.printf("SETUP: BLE initialized\n");
 }
 
